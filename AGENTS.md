@@ -4,10 +4,15 @@
 
 ```bash
 pnpm install
-pnpm verify     # typecheck + generated-code freshness + tests; this is what CI runs
-pnpm test       # vitest
-pnpm generate   # regenerate packages/contracts-client/src/generated from contracts/
+pnpm verify        # typecheck + generated-code freshness + tests; this is what CI runs
+pnpm test          # vitest
+pnpm test:compose  # the deployment smoke (#41): a real bundle booted as processes
+pnpm generate      # regenerate packages/contracts-client/src/generated from contracts/
 ```
+
+`pnpm test:compose` needs the context-service interpreter (its `.venv`, or the deps
+installed into `python3`) and the deployment's fixed ports (4111/8011), so it is not
+part of `pnpm verify`. The `*.smoke.test.ts` files are excluded from `pnpm test`.
 
 The Python service (`services/context-service`, ticket #35 onward) has its own
 commands; CI runs both jobs.

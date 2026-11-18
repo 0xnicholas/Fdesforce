@@ -30,4 +30,6 @@ spec:
     audit: 1
   # Which vendored `platform/context-service/<version>` fragment this toolchain
   # composes. Pinning it here keeps `fde build` from picking "whatever is newest".
-  contextServiceTopology: 1.1.0
+  # 1.2.0 makes the frozen Context Package a `source: bundle` volume, so a fresh
+  # deployment mounts the bundle's `context/` instead of an empty named volume.
+  contextServiceTopology: 1.2.0

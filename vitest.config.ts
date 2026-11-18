@@ -1,21 +1,15 @@
-import { resolve } from 'node:path';
+import { configDefaults, defineConfig } from 'vitest/config';
 
-import { defineConfig } from 'vitest/config';
+import { aliases } from './vitest.aliases.js';
 
 export default defineConfig({
-  resolve: {
-    // Tests run against package source, so `pnpm test` does not depend on a
-    // fresh `tsc -b`; `pnpm typecheck` still checks the built declaration graph.
-    alias: {
-      '@fde/spec': resolve(import.meta.dirname, 'packages/spec/src/index.ts'),
-      '@fde/contracts-client': resolve(import.meta.dirname, 'packages/contracts-client/src/index.ts'),
-      '@fde/runtime-generator': resolve(import.meta.dirname, 'packages/runtime-generator/src/index.ts'),
-      '@fde/bundle': resolve(import.meta.dirname, 'packages/bundle/src/index.ts'),
-      '@fde/runtime-generator-mastra': resolve(import.meta.dirname, 'packages/runtime-generator-mastra/src/index.ts'),
-    },
-  },
+  resolve: { alias: aliases },
   test: {
     include: ['packages/*/test/**/*.test.ts'],
+    // The compose deployment smoke (#41) needs a Python interpreter with
+    // context-service's dependencies and occupies fixed ports (4111/8011). It is its
+    // own suite: `pnpm test:compose` / the CI `compose-smoke` job.
+    exclude: [...configDefaults.exclude, '**/*.smoke.test.ts'],
     environment: 'node',
   },
 });

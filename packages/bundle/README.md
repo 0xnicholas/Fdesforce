@@ -87,6 +87,14 @@ install step from the customer's store (`docs/runtime-contract.md` §9.3). The
 manifest therefore contains no secret value, and an unset secret is a deployment
 that stops instead of one that starts with an empty signing key.
 
+A volume is one of two things, and the renderer keeps them apart. A runtime volume
+(`graph`, `audit`, `mastra-state`) is a named volume whose `name:` pins the
+deployment's derived name. A `source: bundle` volume is the Bundle's own payload —
+the frozen Context Package — so it renders as a relative bind mount of the bundle
+directory `bundlePath` names (`../context:/data/context-package:ro`) and the manifest
+declares no volume for it. A named volume there would be empty on a fresh machine,
+and an empty Context Package is a service that refuses to start (#41).
+
 A binding is rendered only for the owner that claimed it, which is what keeps the
 two issuers apart: the runtime fragment claims `fde/execution-context-signing-key`
 and it is mounted into `mastra-app` alone, while the platform fragment claims
@@ -102,8 +110,9 @@ whose exposed ports do not name one ingress (`renderer_ingress_ambiguous`).
 
 `docker compose -f deploy/compose.yaml config` is the manual check that a rendered
 file is what Compose understands; it also fails closed on a missing secret, which is
-the behaviour the `${NAME:?}` spellings are for. The automated version is the smoke
-deployment (#41).
+the behaviour the `${NAME:?}` spellings are for. The automated version is the
+deployment smoke: `@fde/deploy` reads the rendered file back and executes the chain
+it states (#41, `pnpm test:compose`).
 
 ## Boundaries
 

@@ -3,7 +3,7 @@
 Two façades, one implementation. `POST /internal/v1/jobs/ingest` is the endpoint the
 `fde-jobs` issuer reaches, and `python -m app.ingest` is the container the topology runs
 after the service is up. Neither blocks readiness: the job comes *after*
-`context-service` in `platform/context-service/1.1.0/topology.yaml`, and until it
+`context-service` in `platform/context-service/<pinned>/topology.yaml`, and until it
 finishes `/readyz` says `degraded` and `retrieve` says `reason=partial` (§9.2).
 
 What the job does, per declared Context Source:

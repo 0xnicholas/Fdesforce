@@ -454,6 +454,26 @@ const cases: Case[] = [
     contract: () => contractValidator('bundle-topology.schema.json', '#/$defs/BundleTopology') as (data: unknown) => boolean,
   },
   {
+    name: 'bundle topology: bundle volume without a bundlePath (if/then)',
+    document: (() => {
+      const document = bundleTopologyDocument() as Mutable;
+      (document['spec'] as Mutable)['volumes'] = [{ name: 'context-package', source: 'bundle' }];
+      return document;
+    })(),
+    parse: parseBundleTopology,
+    contract: () => contractValidator('bundle-topology.schema.json', '#/$defs/BundleTopology') as (data: unknown) => boolean,
+  },
+  {
+    name: 'bundle topology: bundlePath without a bundle source (if/then else)',
+    document: (() => {
+      const document = bundleTopologyDocument() as Mutable;
+      (document['spec'] as Mutable)['volumes'] = [{ name: 'graph', bundlePath: 'context' }];
+      return document;
+    })(),
+    parse: parseBundleTopology,
+    contract: () => contractValidator('bundle-topology.schema.json', '#/$defs/BundleTopology') as (data: unknown) => boolean,
+  },
+  {
     name: 'bundle topology: wrong kind for the root',
     document: (() => {
       const document = bundleTopologyDocument() as Mutable;

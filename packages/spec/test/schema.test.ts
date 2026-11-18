@@ -530,6 +530,30 @@ describe('ContextServiceTopology shape', () => {
     if (!result.ok) expect(pathOf(result.errors)).toContain('spec.networks');
   });
 
+  it('pairs a bundle-sourced volume with the bundle directory it projects', () => {
+    // The two halves of the pairing are what keep a fresh deployment from mounting an
+    // empty named volume where the frozen Context Package should be (and from mounting
+    // a bundle directory the topology never said was one).
+    const withVolume = (volume: Loose): unknown =>
+      fragmentWith((spec) => {
+        spec['volumes'] = [{ name: 'graph' }, volume];
+      });
+
+    for (const volume of [
+      { name: 'context-package', source: 'bundle' },
+      { name: 'context-package', bundlePath: 'context' },
+      { name: 'context-package', source: 'bundle', bundlePath: '/etc' },
+      { name: 'context-package', source: 'bundle', bundlePath: 'context/' },
+      { name: 'context-package', source: 'rollout', bundlePath: 'context' },
+    ]) {
+      expect(parseContextServiceTopology(withVolume(volume)).ok, JSON.stringify(volume)).toBe(false);
+    }
+
+    // Whether the path stays inside the bundle is a deployment-root rule, so it is
+    // checkTopology's (topology.test.ts), not the grammar's.
+    expect(parseContextServiceTopology(withVolume({ name: 'context-package', source: 'bundle', bundlePath: 'context' })).ok).toBe(true);
+  });
+
   it('leaves reference integrity to checkTopology, not to the grammar', () => {
     // A fragment can be shaped correctly and still be an unusable half of a bundle:
     // `context-service` mounts `audit`, which this fragment forgot to declare.

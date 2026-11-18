@@ -215,9 +215,13 @@ describe('the license gate', () => {
     const sb = fresh();
     // A comment is not identity (`digestOf` over the parsed document), so move a
     // real field: the composed payload would otherwise describe another bundle.
-    const fragment = parse(sb.read('platform/context-service/1.1.0/topology.yaml')) as Loose;
+    // Read the pinned version out of the toolchain: a fragment bump is not this
+    // test's subject, and a hard-coded version would silently test an unused file.
+    const pinned = (parse(sb.read('platform/toolchain.yaml')) as Loose)['spec']['contextServiceTopology'];
+    const fragmentPath = `platform/context-service/${String(pinned)}/topology.yaml`;
+    const fragment = parse(sb.read(fragmentPath)) as Loose;
     fragment['spec']['components'][0]['env'][0]['value'] = 'changed-after-lock';
-    sb.write('platform/context-service/1.1.0/topology.yaml', stringify(fragment));
+    sb.write(fragmentPath, stringify(fragment));
 
     const result = await sb.run(buildArgs(sb, 'bundle'));
 
@@ -265,5 +269,43 @@ describe('schema and target refusals', () => {
 
     expect(result.code).toBe(1);
     expect(result.err).toMatch(/environment_unknown/);
+  });
+});
+
+describe('the bundle payload volume', () => {
+  /** The pinned platform fragment with its volumes patched. */
+  const patchFragment = (sb: Sandbox, change: (volumes: Loose[]) => void): void => {
+    const pinned = (parse(sb.read('platform/toolchain.yaml')) as Loose)['spec']['contextServiceTopology'];
+    const path = `platform/context-service/${String(pinned)}/topology.yaml`;
+    const fragment = parse(sb.read(path)) as Loose;
+    change(fragment['spec']['volumes'] as Loose[]);
+    sb.write(path, stringify(fragment));
+  };
+
+  it('refuses a fragment with no bundle-sourced volume, because the package would land nowhere', async () => {
+    const sb = fresh();
+    patchFragment(sb, (volumes) => {
+      const index = volumes.findIndex((volume) => volume['source'] === 'bundle');
+      volumes[index] = { name: 'context-package', size: '1Gi' };
+    });
+    await relock(sb);
+
+    const result = await sb.run(buildArgs(sb, 'bundle'));
+
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/bundle_volume_missing/);
+  });
+
+  it('refuses two bundle-sourced volumes, because the build would have to guess which one the service reads', async () => {
+    const sb = fresh();
+    patchFragment(sb, (volumes) => {
+      volumes.push({ name: 'package-copy', source: 'bundle', bundlePath: 'package-copy' });
+    });
+    await relock(sb);
+
+    const result = await sb.run(buildArgs(sb, 'bundle'));
+
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/bundle_volume_ambiguous/);
   });
 });

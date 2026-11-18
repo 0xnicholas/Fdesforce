@@ -1,0 +1,29 @@
+{
+  "name": "@fde/deploy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The single-node deployment runner: reads a bundle's rendered Compose manifest and executes its startup chain as real processes, so a delivery is smoke-tested without a container runtime.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@fde/spec": "workspace:*",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@fde/bundle": "workspace:*",
+    "@fde/cli": "workspace:*"
+  }
+}

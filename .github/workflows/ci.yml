@@ -55,3 +55,38 @@ jobs:
       # this slice; the rest are reported as pending with their owning ticket.
       - run: python -m pytest
       - run: python -m conformance
+
+  # The deployment smoke (#41): a real bundle, booted as processes in the order its
+  # rendered Compose file states, then the bundle's own `deploy/smoke.mjs` for the
+  # handshake. Its own job because it needs both toolchains — the generated Node app
+  # and the Python context-service the deployment runs — and the deployment's fixed
+  # ports. `pnpm test` excludes it.
+  compose-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+
+      # The interpreter the deployment runs context-service as. The smoke prefers a
+      # `.venv` when the checkout has one and falls back to `python3`, which is this.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.2'
+          cache: pip
+          cache-dependency-path: services/context-service/pyproject.toml
+
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e '.[dev]'
+        working-directory: services/context-service
+
+      # The generated app borrows the pinned `node_modules` the Runtime Profile names
+      # instead of running `npm install`, which is what keeps the smoke offline.
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test:compose

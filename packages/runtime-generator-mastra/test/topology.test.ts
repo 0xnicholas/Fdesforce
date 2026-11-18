@@ -111,7 +111,10 @@ describe('the runtime app component', () => {
     // puts a key at that path, and the context-service half gets only the public key.
     const [component] = spec().components;
 
-    expect(component?.secretRefs).toEqual([{ store: 'customer', key: 'fde/execution-context-signing-key' }]);
+    expect(component?.secretRefs).toEqual([
+      { store: 'customer', key: 'fde/execution-context-signing-key' },
+      { store: 'customer', key: 'fde/identity-profile' },
+    ]);
     expect(component?.env).toContainEqual({ name: 'FDE_SIGNING_KEY_FILE', value: '/run/secrets/execution-context-signing-key' });
     expect(spec().secretBindings).toEqual([
       {
@@ -120,7 +123,31 @@ describe('the runtime app component', () => {
         name: '/run/secrets/execution-context-signing-key',
         required: true,
       },
+      {
+        secretRef: { store: 'customer', key: 'fde/identity-profile' },
+        target: 'file',
+        name: '/run/secrets/identity-profile',
+        required: true,
+      },
     ]);
+  });
+
+  it('gets its deployment id and identity source from the deployment, not from the bundle', () => {
+    // A release is deployed per Environment and a token asserts one Deployment, so the
+    // id cannot be baked. The identity source names subjects, so it is deploy data like
+    // the signing key. `${NAME:?}` is Compose's fail-closed interpolation: a deployment
+    // that does not bind them stops instead of running as nobody.
+    const [component] = spec().components;
+
+    expect(component?.env).toContainEqual({ name: 'FDE_DEPLOYMENT_ID', value: '${FDE_DEPLOYMENT_ID:?}' });
+    expect(component?.env).toContainEqual({ name: 'FDE_IDENTITY_CONFIG', value: '/run/secrets/identity-profile' });
+  });
+
+  it('declares the entrypoint the image runs, so the manifest says how the app starts', () => {
+    const generated = mastraGenerator.generateApp(generateInput());
+
+    expect(spec().components[0]?.command).toEqual(generated.entrypoint);
+    expect(generated.dockerfile.content).toContain(`CMD ${JSON.stringify(generated.entrypoint).replaceAll(',', ', ')}`);
   });
 
   it('mounts the signing key nowhere else', () => {
@@ -155,6 +182,8 @@ describe('the runtime app component', () => {
     const env = mastraGenerator.generateTopology(input).spec.components[0]?.env ?? [];
 
     expect(env).toEqual([
+      { name: 'FDE_DEPLOYMENT_ID', value: '${FDE_DEPLOYMENT_ID:?}' },
+      { name: 'FDE_IDENTITY_CONFIG', value: '/run/secrets/identity-profile' },
       { name: 'FDE_LOG_LEVEL', value: 'info' },
       { name: 'FDE_REGION', value: 'eu-west-1' },
       { name: 'FDE_SIGNING_KEY_FILE', value: '/run/secrets/execution-context-signing-key' },
@@ -209,9 +238,12 @@ describe('the state volume and the migration job', () => {
   });
 
   it('leaves the ingress host and the platform-owned secrets to the platform', () => {
-    // The app's own signing key is the one secret the runtime owns; context-service's
-    // public keys and the jobs key are the platform fragment's (#32).
-    expect(spec().secretBindings.map((binding) => binding.name)).toEqual(['/run/secrets/execution-context-signing-key']);
+    // The app's own signing key and the identity source are the runtime's two mounts;
+    // context-service's public keys and the jobs key are the platform fragment's (#32).
+    expect(spec().secretBindings.map((binding) => binding.name)).toEqual([
+      '/run/secrets/execution-context-signing-key',
+      '/run/secrets/identity-profile',
+    ]);
     expect(spec().deploymentNaming).toEqual({
       componentNameTemplate: 'fde-{{deployment_id}}-{{component}}',
       namespaceTemplate: 'fde-{{deployment_id}}',

@@ -70,7 +70,7 @@ toolchain:
   generator: 0.1.0
   image: ghcr.io/fde-workbench/toolchain@sha256:cd0a10104158f27f0739b325582d241de5ff44a6d2aa333001ddee5d7cdf35fb
   contextServiceTopology:
-    version: 1.1.0
-    digest: sha256:402abdccccfe827f7bfdd6bfae22581dcf683566bcc672710e6ff9f71b312a38
+    version: 1.2.0
+    digest: sha256:db77dc7277ff54aca9b607a7eb57789e0eb9a8e8fb3c72fa34c22efb0975bf51
   licenseCatalog:
     digest: sha256:9e8861fa5f5feb35de6a91729efccae1c89270cd9a0c6e06c1d0dba2925bd4be

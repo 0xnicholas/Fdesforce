@@ -253,7 +253,15 @@ directions.
 None of them may arrive through `Environment.values`: `generateTopology` refuses a
 build that puts an identity setting there, because `values` is rendered into the
 topology artifact — a signing key in a signed, shipped bundle is exactly what §5.4
-forbids, and a subject list there is deploy data in a build artifact.
+forbids, and a subject list there is deploy data in a build artifact. The topology
+therefore mounts the identity source and declares the two deployment-bound values
+(`${FDE_DEPLOYMENT_ID:?}`, `/run/secrets/identity-profile`); `fde install keys` plus
+the deployment's own provisioning supply the rest.
+
+The image creates `/app/state` and hands it to the `node` user before dropping
+privileges, because a named volume inherits the ownership of the image directory it
+covers: a root-owned mount point is a `runtime-migrate` job that cannot create its
+database on a fresh deployment.
 
 ```yaml
 # examples/identity/acme/acme-prod.yaml, mounted as JSON
@@ -273,10 +281,10 @@ spec:
 That profile names people, so it is mounted beside the key rather than baked: the
 bundle carries the matrix, never the subjects (`test/identity.test.ts` asserts a
 subject the build saw does not appear in the tree). Rendering those mounts and
-injecting `FDE_DEPLOYMENT_ID` is the deployment's: the fragment's one
-`secretBindings` entry is the app's own signing key, and every other secret —
-context-service's public keys, the jobs key — belongs to the platform fragment
-(#32).
+injecting `FDE_DEPLOYMENT_ID` is the deployment's: the fragment's two
+`secretBindings` entries are the app's own signing key and the mounted identity
+source, and every other secret — context-service's public keys, the jobs key —
+belongs to the platform fragment (#32).
 
 ## The startup handshake (#30)
 
@@ -427,12 +435,19 @@ event or error code fails it too.
 
 - the `mastra-app` component — build context `mastra-app`, port 4111 exposed, the
   `mastra-state` volume at `/app/state`, `NODE_ENV` and `FDE_STATE_STORE_PATH` plus
-  every non-secret Environment value (sorted), `dependsOn: [context-service]`,
-  1 CPU / 1 GiB;
+  every non-secret Environment value (sorted), the image's `command` (the same
+  entrypoint the Dockerfile's `CMD` runs, so the manifest says what starts the app),
+  `dependsOn: [context-service]`, 1 CPU / 1 GiB;
 - the `mastra-state` volume (`backup: true`);
 - the `runtime-migrate` job, running before `mastra-app`;
-- the startup order, one secret binding (the app's own ES256 signing key, mounted
-  at `/run/secrets/execution-context-signing-key`) and the `{{deployment_id}}` naming templates.
+- the startup order, two secret bindings and the `{{deployment_id}}` naming templates:
+  the app's own ES256 signing key at `/run/secrets/execution-context-signing-key` and
+  the Environment's static identity source at `/run/secrets/identity-profile`
+  (`fde/identity-profile`, reported to the app as `FDE_IDENTITY_CONFIG`).
+
+`FDE_DEPLOYMENT_ID` is rendered as `${FDE_DEPLOYMENT_ID:?}`, not a value: a release is
+deployed per Environment and a token asserts one Deployment, so the id is the
+deployment's to bind. An unbound deployment stops instead of running as nobody.
 
 context-service, the graph and audit volumes and the ingest job are the platform's
 fragment (#32). The fragment is a `RuntimeTopology`, validated against the schema;

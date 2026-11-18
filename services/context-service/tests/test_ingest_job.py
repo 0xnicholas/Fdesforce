@@ -217,7 +217,7 @@ def test_a_source_with_no_connector_degrades_readiness_and_the_retrieval(
 
 
 def test_python_m_app_ingest_is_the_job_the_topology_runs(tmp_path: Path) -> None:
-    """`platform/context-service/1.1.0/topology.yaml` runs `python -m app.ingest` after the
+    """`platform/context-service/<pinned>/topology.yaml` runs `python -m app.ingest` after the
     service is up: the CLI mints its own maintenance token, posts the job, and exits on the
     outcome — so the deployment path is exercised, not only the endpoint."""
     with ServiceProcess.start() as process:

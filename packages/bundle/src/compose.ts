@@ -237,10 +237,24 @@ export function renderCompose(topology: BundleTopology, instance: DeploymentInst
   // Volumes and networks are keyed by their topology name and pin the deployment's name
   // in `name:` — Compose's own pattern, and it keeps the manifest readable while the
   // object on the host still belongs to exactly one deployment.
+  //
+  // A bundle-sourced volume is the exception: `fde build` wrote those bytes into the
+  // bundle, so the mount is a relative bind mount of the bundle directory and the
+  // document declares no named volume for it. A named volume there would be empty on a
+  // fresh machine, and an empty Context Package is a service that refuses to start.
+  const volumeSources = new Map(
+    topology.spec.volumes.map((volume) => [
+      volume.name,
+      volume.source === 'bundle' && volume.bundlePath !== undefined ? `../${volume.bundlePath}` : volume.name,
+    ]),
+  );
   const volumesOf = (
     mounts: ReadonlyArray<{ name: string; mountPath: string; readOnly?: boolean }> | undefined,
   ): string[] =>
-    (mounts ?? []).map((mount) => `${mount.name}:${mount.mountPath}${mount.readOnly === true ? ':ro' : ''}`);
+    (mounts ?? []).map((mount) => {
+      const source = volumeSources.get(mount.name) ?? mount.name;
+      return `${source}:${mount.mountPath}${mount.readOnly === true ? ':ro' : ''}`;
+    });
 
   const imageOf = (component: Component): Manifest => {
     if (component.image.image !== undefined) return { image: component.image.image };
@@ -333,7 +347,9 @@ export function renderCompose(topology: BundleTopology, instance: DeploymentInst
     },
     services,
     volumes: Object.fromEntries(
-      topology.spec.volumes.map((volume) => [volume.name, { name: instance.volumes[volume.name] ?? volume.name }]),
+      topology.spec.volumes
+        .filter((volume) => volume.source !== 'bundle')
+        .map((volume) => [volume.name, { name: instance.volumes[volume.name] ?? volume.name }]),
     ),
     networks: Object.fromEntries(
       topology.spec.networks.map((network) => [

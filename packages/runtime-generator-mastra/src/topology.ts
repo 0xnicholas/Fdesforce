@@ -4,9 +4,12 @@ import type { RuntimeTopology } from '@fde/spec';
 
 import {
   APP_DIR,
+  APP_ENTRYPOINT,
   APP_PORT,
   CONTEXT_SERVICE_COMPONENT,
   IDENTITY_ENV,
+  IDENTITY_PROFILE_MOUNT_PATH,
+  IDENTITY_PROFILE_SECRET,
   INJECTED_AT_DEPLOY,
   MIGRATE_ENTRYPOINT,
   MIGRATE_JOB,
@@ -56,9 +59,17 @@ function appEnvironment(input: RuntimeGenerateInput): Array<{ name: string; valu
 
   const owned = [
     ...Object.entries(RESERVED_ENV).map(([name, value]) => ({ name, value })),
-    // The signing key arrives as a mounted file and the app is told where it is. The
-    // path is configuration, not a secret; the key itself never appears here.
+    // The signing key and the identity source arrive as mounted files and the app is
+    // told where they are. The paths are configuration, not secrets; neither the key
+    // nor the subjects appear here.
     { name: IDENTITY_ENV.signingKeyFile, value: SIGNING_KEY_MOUNT_PATH },
+    { name: IDENTITY_ENV.configPath, value: IDENTITY_PROFILE_MOUNT_PATH },
+    // The deployment's own identity, which no artifact can bake in: a release is
+    // deployed per Environment and a token asserts one Deployment. `${NAME:?}` is
+    // Compose's fail-closed interpolation — an unbound deployment stops rather than
+    // running as nobody (`platform/context-service` uses the same spelling for its
+    // maintenance token).
+    { name: IDENTITY_ENV.deploymentId, value: '${FDE_DEPLOYMENT_ID:?}' },
   ];
 
   return [...declared, ...owned].sort(byName);
@@ -91,12 +102,15 @@ export function generateTopology(input: RuntimeGenerateInput): RuntimeTopology {
           ports: [{ name: 'http', containerPort: APP_PORT, expose: true }],
           volumes: [{ name: STATE_VOLUME, mountPath: STATE_MOUNT_PATH }],
           env: appEnvironment(input),
+          // The image's `CMD`, restated so the deployment manifest says what starts
+          // the container; compose does not read a Dockerfile for it.
+          command: [...APP_ENTRYPOINT],
           healthCheck: { path: READY_PATH, port: APP_PORT, command: [...READY_PROBE] },
           dependsOn: [CONTEXT_SERVICE_COMPONENT],
           // The app's own issuer key (§5.4). The platform fragment binds the same
           // customer store key, so the composed bundle mounts it here and nowhere
           // else; context-service gets only the public half.
-          secretRefs: [{ ...SIGNING_KEY_SECRET }],
+          secretRefs: [{ ...SIGNING_KEY_SECRET }, { ...IDENTITY_PROFILE_SECRET }],
           resources: { cpu: '1', memory: '1Gi' },
         },
       ],
@@ -131,6 +145,15 @@ export function generateTopology(input: RuntimeGenerateInput): RuntimeTopology {
           secretRef: { ...SIGNING_KEY_SECRET },
           target: 'file',
           name: SIGNING_KEY_MOUNT_PATH,
+          required: true,
+        },
+        // The static identity source (§4.3): mounted, never baked. `fde build` refuses
+        // an Environment that carries it in `values`, and the app refuses a profile for
+        // another Customer or Environment when it loads it.
+        {
+          secretRef: { ...IDENTITY_PROFILE_SECRET },
+          target: 'file',
+          name: IDENTITY_PROFILE_MOUNT_PATH,
           required: true,
         },
       ],

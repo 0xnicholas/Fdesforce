@@ -107,7 +107,7 @@ and `tests/test_generated.py` also asserts it byte-for-byte.
 
 ## The migrate job, and why the service refuses to start without it
 
-`platform/context-service/1.1.0/topology.yaml` runs `python -m app.migrate` before
+`platform/context-service/<pinned>/topology.yaml` runs `python -m app.migrate` before
 `context-service` and makes the service wait on its exit (`dependsOn: [migrate]`).
 §9.2 says which side owns what, and the split is enforced in both directions:
 
@@ -401,6 +401,13 @@ deployment's environment.
 `/healthz` is liveness; `/readyz` is serviceability and may answer `degraded`
 with reasons. Neither needs a token.
 
+The reference deployment of this service is exercised end to end by the workbench's
+deployment smoke (`pnpm test:compose`): a real bundle is built, provisioned with
+`fde install keys`, and its chain is booted in the order the rendered Compose file
+states — `migrate` → this service (ready but `degraded` until ingest) → `ingest` →
+`runtime-migrate` → `mastra-app` — then `runtime-info` and a retrieval are asserted
+against what came up (#41).
+
 ## The conformance runner
 
 `conformance/harness.py` spawns the **real** service
@@ -678,7 +685,7 @@ contract-valid (every operation declares 500), and unmistakably temporary.
 
 ## Configuration
 
-The topology binds these (`platform/context-service/1.1.0/topology.yaml`); the
+The topology binds these (`platform/context-service/<pinned>/topology.yaml`); the
 service reads nothing else.
 
 | Variable | Meaning |

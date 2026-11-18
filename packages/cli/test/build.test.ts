@@ -73,9 +73,17 @@ describe('fde build', () => {
     expect(sb.exists('bundle/build-provenance.json')).toBe(true);
     expect(sb.exists('bundle/bundle.json')).toBe(true);
 
-    // The frozen CCP ships in the bundle with the revision that addresses it.
-    expect(sb.exists('bundle/context/acme-claims-context/manifest.yaml')).toBe(true);
-    expect(sb.exists('bundle/context/acme-claims-context/revisions/1.0.0.yaml')).toBe(true);
+    // The frozen CCP ships in the bundle directory the topology's bundle-sourced
+    // volume projects — the same directory the rendered Compose file mounts, so the
+    // deployment never starts on an empty package.
+    const topology = JSON.parse(sb.read('bundle/deploy/bundle-topology.json')) as {
+      spec: { volumes: Array<{ name: string; source?: string; bundlePath?: string }> };
+    };
+    const [payloadVolume] = topology.spec.volumes.filter((volume) => volume.source === 'bundle');
+    expect(payloadVolume).toEqual({ name: 'context-package', source: 'bundle', bundlePath: 'context', backup: false, description: expect.any(String) });
+    expect(sb.exists(`bundle/${String(payloadVolume?.bundlePath)}/manifest.yaml`)).toBe(true);
+    expect(sb.exists(`bundle/${String(payloadVolume?.bundlePath)}/revisions/1.0.0.yaml`)).toBe(true);
+    expect(sb.read('bundle/deploy/compose.yaml')).toContain('../context:/data/context-package:ro');
 
     const manifest = JSON.parse(sb.read('bundle/bundle.json')) as BundleManifest;
     expect(manifest.bundleVersion).toBe(1);

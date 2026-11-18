@@ -435,3 +435,79 @@ describe('the bundle smoke script', () => {
     }
   });
 });
+
+describe('--steps: the handshake a deployment can run before it serves Runs', () => {
+  it('stops after the startup handshake, without a credential or a context-service address', async () => {
+    // #41's smoke: the deployment is up, ready and reporting the contract. A Run
+    // needs a model endpoint (#42), so the operator asks for the first three steps.
+    const runtime = await startStub(healthyRoutes());
+    try {
+      const result = await runScript(['--base-url', runtime.url, '--steps', 'healthz,readyz,runtime-info', '--json']);
+
+      expect(result.code, result.err).toBe(0);
+      const summary = JSON.parse(result.out) as {
+        selected_steps: string[];
+        steps: Array<{ step: string; status: string }>;
+      };
+      expect(summary.selected_steps).toEqual(['healthz', 'readyz', 'runtime-info']);
+      expect(summary.steps.map((step) => step.step)).toEqual(['healthz', 'readyz', 'runtime-info']);
+      expect(summary.steps.every((step) => step.status === 'passed')).toBe(true);
+      // No Run was started: a handshake smoke that also started one would need a
+      // credential it was never given.
+      expect(runtime.requests.some((request) => request.method === 'POST')).toBe(false);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('runs a selection in the canonical order, whatever order it was named in', async () => {
+    const runtime = await startStub(healthyRoutes());
+    try {
+      // The provenance step reads the Decision a Run wrote, so `run` has to be
+      // selected with it; the order of the flags must not move readiness after it.
+      const result = await runScript(['--base-url', runtime.url, '--steps', 'runtime-info,readyz,healthz']);
+      const lines = result.out.trim().split('\n').slice(0, -1);
+
+      expect(result.code, result.err).toBe(0);
+      expect(lines).toEqual(['healthz ok', 'readyz ok', 'runtime-info ok — 1.4.0']);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('refuses a selection it cannot honour instead of running something else', async () => {
+    const runtime = await startStub(healthyRoutes());
+    try {
+      for (const [steps, reason] of [
+        ['healthz,deploy', 'unknown step'],
+        ['', 'at least one'],
+        ['provenance', 'select run too'],
+      ] as const) {
+        const result = await runScript(['--base-url', runtime.url, '--steps', steps]);
+
+        expect(result.code, steps).toBe(2);
+        expect(result.err, steps).toContain(reason);
+      }
+
+      // A step's input is required only when that step is selected.
+      const withoutToken = await runScript(['--base-url', runtime.url, '--steps', 'healthz,run']);
+      expect(withoutToken.code).toBe(2);
+      expect(withoutToken.err).toContain('--token');
+      expect(runtime.requests.some((request) => request.method === 'POST')).toBe(false);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('reads the selection from FDE_SMOKE_STEPS like every other input', async () => {
+    const runtime = await startStub(healthyRoutes());
+    try {
+      const result = await runScript([], { FDE_SMOKE_BASE_URL: runtime.url, FDE_SMOKE_STEPS: 'healthz' });
+
+      expect(result.code, result.err).toBe(0);
+      expect(result.out).toContain('smoke: 1 passed');
+    } finally {
+      await runtime.close();
+    }
+  });
+});

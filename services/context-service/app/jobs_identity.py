@@ -2,7 +2,7 @@
 
 The service *verifies* this token and never mints one — the private half lives in the
 customer's secret store and is mounted only into the maintenance jobs
-(`platform/context-service/1.1.0/topology.yaml`). So this module is the other side of
+(`platform/context-service/<pinned>/topology.yaml`). So this module is the other side of
 `app.identity`: the same claim shape, the same `kid` derivation (the RFC 7638 thumbprint
 of the public key the service selects by), and the same five-minute ceiling.
 

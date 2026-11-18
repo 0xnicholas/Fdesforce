@@ -122,7 +122,12 @@ export function deploymentInstance(topology: BundleTopology, deploymentId: strin
   for (const job of topology.spec.jobs) services[job.name] = name(job.name, 'job');
 
   const volumes: Record<string, string> = {};
-  for (const volume of topology.spec.volumes) volumes[volume.name] = name(volume.name, 'volume');
+  for (const volume of topology.spec.volumes) {
+    // A bundle-sourced volume is a directory in the bundle, not an object the
+    // deployment creates, so it has no deployment-derived name to derive.
+    if (volume.source === 'bundle') continue;
+    volumes[volume.name] = name(volume.name, 'volume');
+  }
 
   const networks: Record<string, string> = {};
   for (const network of topology.spec.networks) networks[network.name] = name(network.name, 'network');

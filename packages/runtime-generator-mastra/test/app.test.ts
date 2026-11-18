@@ -139,6 +139,17 @@ describe('the emitted app', () => {
     expect(dockerfile).not.toMatch(/\blatest\b/);
   });
 
+  it('owns the state directory before dropping privileges, so a fresh volume is writable', () => {
+    // The state volume mounts at `/app/state`; a named volume inherits the ownership
+    // of the image directory it covers. Without this, the runtime-migrate job runs as
+    // `node` and cannot create its database — a deployment that fails on its first
+    // `docker compose up` and passes every test that never wrote through the image.
+    const dockerfile = app().dockerfile.content;
+
+    expect(dockerfile).toMatch(/^RUN mkdir -p \/app\/state && chown node:node \/app\/state$/m);
+    expect(dockerfile.indexOf('mkdir -p /app/state')).toBeLessThan(dockerfile.indexOf('USER node'));
+  });
+
   it('declares the runtime app component without inventing topology the slice does not own', () => {
     const { components } = app();
 

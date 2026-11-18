@@ -64,7 +64,7 @@ class Settings:
         """The stores only, for a maintenance job (`python -m app.migrate`).
 
         The migrate job holds no identity surface: the topology gives it the graph
-        and audit paths and no issuer keys (`platform/context-service/1.1.0/
+        and audit paths and no issuer keys (`platform/context-service/<pinned>/
         topology.yaml` → `jobs.migrate`). Building the service's settings there
         would make a job that only writes schema demand the keys of a caller it
         never authenticates.

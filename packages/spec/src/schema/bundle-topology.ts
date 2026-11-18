@@ -107,12 +107,36 @@ export const ComponentSchema = z.strictObject({
   resources: ResourceSpecSchema.optional(),
 });
 
-export const VolumeSchema = z.strictObject({
-  name: NameSchema,
-  size: z.string().regex(/^[0-9]+(Mi|Gi)$/).optional(),
-  backup: z.boolean().optional(),
-  description: z.string().max(300).optional(),
-});
+/**
+ * A bundle path: relative, POSIX, no leading slash and no empty segment. Whether it
+ * stays *inside* the bundle (no `..`) is a topology invariant, not grammar —
+ * `checkTopology` decides it, because it is about the deployment root as a whole.
+ */
+export const BundlePathSchema = z.string().regex(/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/);
+
+/**
+ * A volume is one of two things, and the deployment must not guess which:
+ *
+ * - a container-runtime volume the deployer creates and the process writes to
+ *   (`graph`, `audit`, `mastra-state`);
+ * - the Bundle's own payload, projected read-only into a container (`context-package`
+ *   — the frozen Context Package `fde build` ships). A named volume would be empty
+ *   on a fresh machine, so the renderer binds the bundle directory instead of
+ *   creating a store nobody filled.
+ */
+export const VolumeSchema = z
+  .strictObject({
+    name: NameSchema,
+    source: z.enum(['volume', 'bundle']).optional(),
+    /** Bundle-relative directory a `source: bundle` volume projects. */
+    bundlePath: BundlePathSchema.optional(),
+    size: z.string().regex(/^[0-9]+(Mi|Gi)$/).optional(),
+    backup: z.boolean().optional(),
+    description: z.string().max(300).optional(),
+  })
+  .refine((volume) => (volume.source === 'bundle') === (volume.bundlePath !== undefined), {
+    message: 'a volume is `source: bundle` exactly when it names the bundlePath it projects',
+  });
 
 const JobStepSchema = z.strictObject({
   id: NameSchema,

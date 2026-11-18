@@ -5,6 +5,7 @@
     { "path": "./packages/runtime-generator" },
     { "path": "./packages/runtime-generator-mastra" },
     { "path": "./packages/bundle" },
+    { "path": "./packages/deploy" },
     { "path": "./packages/contracts-client" },
     { "path": "./packages/cli" }
   ]

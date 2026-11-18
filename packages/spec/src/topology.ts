@@ -129,11 +129,41 @@ export function checkTopology(topology: RuntimeTopology | BundleTopology): Topol
   // A volume name is a host-side identity: two definitions of one name are one
   // volume with two sizes, and the renderer would pick whichever came last.
   const volumeNames = new Set<string>();
+  const bundlePaths = new Map<string, string>();
   for (const [index, volume] of view.volumes.entries()) {
     if (volumeNames.has(volume.name)) {
       fail('topology_name_conflict', `spec.volumes[${index}].name`, `volume ${volume.name} is declared twice`);
     }
     volumeNames.add(volume.name);
+
+    if (volume.source !== 'bundle') continue;
+    // A bundle-sourced volume projects the bundle's own bytes; `..` would make the
+    // deployment root a lie and a backup flag would promise a copy of an artifact the
+    // release already holds.
+    const bundlePath = volume.bundlePath ?? '';
+    if (bundlePath.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
+      fail(
+        'topology_bundle_volume_invalid',
+        `spec.volumes[${index}].bundlePath`,
+        `${volume.name} projects ${JSON.stringify(bundlePath)}, which leaves the bundle; a bundle-sourced volume names a directory inside it`,
+      );
+    }
+    if (volume.backup === true) {
+      fail(
+        'topology_bundle_volume_invalid',
+        `spec.volumes[${index}].backup`,
+        `${volume.name} is the bundle's payload, not deployment state; it is restored from the release, not from a backup`,
+      );
+    }
+    const other = bundlePaths.get(bundlePath);
+    if (other !== undefined) {
+      fail(
+        'topology_volume_conflict',
+        `spec.volumes[${index}].bundlePath`,
+        `${volume.name} and ${other} both project the bundle directory ${bundlePath}`,
+      );
+    }
+    bundlePaths.set(bundlePath, volume.name);
   }
 
   const mountedVolumes = new Set<string>();

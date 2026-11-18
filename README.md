@@ -22,6 +22,7 @@ crosses a process boundary.
 | `packages/runtime-generator-mastra` | `@fde/runtime-generator-mastra` — the v0 Mastra generator: the mastra-app source tree with its Run API and SSE transport, the libsql/SQLite state store, the context client's retry policy, the ES256 `ExecutionContext` issuer, the topology fragment, the state migration and the A-case plan. |
 | `packages/bundle` | `@fde/bundle` — the platform side of a bundle: the `ContextServiceTopology` fragment, `composeTopology` (fragment + fragment → the single `BundleTopology`), deployment-instance naming/ports and the v0 Compose renderer. |
 | `packages/cli` | `@fde/cli` — the `fde` command: `spec init`, `spec validate`, `spec lock`, `spec lock --check`, the `context init / validate / freeze / ingest` chain over a Customer Context Package, `build`, and the customer side of a delivery: `install verify` and `install keys`. |
+| `packages/deploy` | `@fde/deploy` — the single-node deployment, executed: it reads a bundle's rendered `deploy/compose.yaml` back and runs its startup chain (migrate → context-service → ingest → mastra-app) as real processes, so the deployment smoke is checkable without a container runtime. |
 | `packages/contracts-client` | `@fde/contracts-client` — TypeScript wire types and clients generated from `contracts/`. Nothing in `src/generated/` is hand-written. |
 | `services/context-service` | The platform-owned Python 3.12 Context API service (`contracts/context-service-v1.openapi.yaml`). Wire models, embedded schemas, the operation table and platform pins are generated from `contracts/`; the C1–C15 conformance runner lives here. Nothing in `app/generated/` is hand-written. |
 
@@ -34,6 +35,7 @@ pnpm test              # vitest
 pnpm typecheck         # tsc -b, then typecheck the tests
 pnpm generate          # regenerate packages/contracts-client/src/generated from contracts/
 pnpm generate:check    # fail if the committed generated code is stale
+pnpm test:compose      # the deployment smoke: a real bundle booted as processes (#41)
 
 # the authoring chain (build first: the bin is dist/)
 pnpm build
@@ -101,5 +103,11 @@ full deterministic Recipe pipeline executed from the frozen Customer Context Pac
 the ingest job and its ledger, the two reference Connectors with the typed-operation
 seam, and the degraded semantics that make an incomplete graph say so (#39), and the
 §8 approval resource — the five-status state machine whose every move is a Decision —
-with C7/C8 green in the runner (#40). What remains is the deployment smoke and the
-end-to-end Run: #41–#43.
+with C7/C8 green in the runner (#40), and the single-node deployment (#41): the
+bundle carries its frozen Context Package at the directory the topology's
+`source: bundle` volume projects, the app receives its deployment id and identity
+source at deploy time, the generated image owns its state directory, and
+`@fde/deploy` boots the whole chain from the rendered Compose file — proving the
+startup order, the degraded-then-ready transition and the `runtime-info` handshake
+against a real bundle. What remains is the end-to-end Run with a deterministic model
+endpoint: #42–#43.

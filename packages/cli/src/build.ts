@@ -4,6 +4,7 @@ import {
   canonicalJson,
   digestFiles,
   parseRuntimeTopology,
+  type BundleTopology,
   type Digest,
   type Job,
   type RuntimeProfile,
@@ -350,6 +351,14 @@ export function buildBundle(input: LockedBuildInput, options: BuildOptions): Bui
 
   const migrationPlan = composeMigrationPlan(fragment.topology.spec.jobs, generated.migrations);
 
+  // The frozen Context Package is the bundle's own payload. Which directory carries
+  // it is the composed topology's answer (`source: bundle`), not a layout constant
+  // here: the renderer mounts that directory read-only, so a build that wrote
+  // `context/<package>` while the fragment projected `context` would hand the
+  // deployment an empty volume and a service that refuses to start.
+  const payloadRoot = input.contextPackage === undefined ? undefined : bundlePayloadPath(topology, errors);
+  if (input.contextPackage !== undefined && payloadRoot === undefined) return { ok: false, errors, warnings };
+
   // 4b. The license gate. It decides whether the bundle may be redistributed, so
   //     it runs before any bytes are produced.
   const inventory = componentInventory(input);
@@ -389,11 +398,13 @@ export function buildBundle(input: LockedBuildInput, options: BuildOptions): Bui
       content: smokeScript({ defaultCapability: defaultSmokeCapability(input), builderVersion: BUILDER_VERSION }).content,
       mode: SMOKE_SCRIPT_MODE,
     },
-    ...Object.entries(input.contextPackageFiles).map(([path, content]) => ({
-      path: `context/${input.contextPackage?.name ?? 'customer-context'}/${path}`,
-      content,
-      mode: FILE_MODE,
-    })),
+    ...(payloadRoot === undefined
+      ? []
+      : Object.entries(input.contextPackageFiles).map(([path, content]) => ({
+          path: `${payloadRoot}/${path}`,
+          content,
+          mode: FILE_MODE,
+        }))),
     {
       path: 'NOTICE',
       content: renderNotice({
@@ -796,6 +807,34 @@ function mastraPackagesOf(input: LockedBuildInput, app: GeneratedApp): string[] 
     }
   }
   return [...packages].sort();
+}
+
+/**
+ * The bundle directory a `source: bundle` volume projects, from the composed topology.
+ *
+ * Exactly one, because there is one frozen Context Package and one mount that serves
+ * it. Two would leave the build guessing which directory the deployment reads; none is
+ * a fragment whose service mounts a directory the build cannot fill.
+ */
+function bundlePayloadPath(topology: BundleTopology, errors: Diagnostic[]): string | undefined {
+  const volumes = topology.spec.volumes.filter((volume) => volume.source === 'bundle');
+  const [volume] = volumes;
+  if (volumes.length === 1 && volume?.bundlePath !== undefined) return volume.bundlePath;
+
+  errors.push(
+    diagnostic(
+      volumes.length === 0 ? 'bundle_volume_missing' : 'bundle_volume_ambiguous',
+      volumes.length === 0
+        ? 'the composed topology declares no bundle-sourced volume, so the frozen Context Package has nowhere to land'
+        : `the composed topology declares ${volumes.length} bundle-sourced volumes (${volumes.map((entry) => entry.name).join(', ')}); the build writes the frozen Context Package into exactly one`,
+      {
+        path: 'deploy/bundle-topology.json#/spec/volumes',
+        remediation:
+          'give the platform fragment one `source: bundle` volume with a `bundlePath` for the Context Package (platform/context-service/<version>/topology.yaml), then rebuild',
+      },
+    ),
+  );
+  return undefined;
 }
 
 function composeMigrationPlan(

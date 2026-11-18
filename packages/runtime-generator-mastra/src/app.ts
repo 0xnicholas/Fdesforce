@@ -4,7 +4,7 @@ import type { GeneratedFile, RuntimeGenerateInput } from '@fde/runtime-generator
 
 import { BUILTIN_TOOLS, RETRIEVAL } from './builtins.js';
 import type { PlatformField } from './builtins.js';
-import { APP_DIR, APP_PORT } from './deployment.js';
+import { APP_DIR, APP_ENTRYPOINT, APP_PORT } from './deployment.js';
 import { generatedHeader } from './generated.js';
 import { identityModule, rolesModule } from './identity.js';
 import { runtimeInfoModule } from './runtime-info.js';
@@ -37,14 +37,12 @@ import { identifier, jsonLiteral, moduleName, schemaExportName, singleQuoted, te
  * came from, and the same input always produces the same bytes in the same order.
  */
 
-// `APP_PORT` and `APP_DIR` are shared with the topology fragment: one deployment
-// shape, two artifacts (see `deployment.ts`).
-export { APP_DIR, APP_PORT } from './deployment.js';
+// `APP_PORT`, `APP_DIR` and `APP_ENTRYPOINT` are shared with the topology fragment:
+// one deployment shape, two artifacts (see `deployment.ts`).
+export { APP_DIR, APP_ENTRYPOINT, APP_PORT } from './deployment.js';
 
 /** The single Dockerfile the tree carries; `GeneratedApp.dockerfile` points at it. */
 export const DOCKERFILE_PATH = `${APP_DIR}/Dockerfile`;
-
-const APP_ENTRYPOINT = ['node', '--experimental-strip-types', 'src/index.ts'] as const;
 
 const OPEN_OBJECT = { type: 'object', additionalProperties: true } as const;
 
@@ -272,6 +270,11 @@ function dockerfile(input: RuntimeGenerateInput, generatorVersion: string): Gene
       'COPY package.json ./',
       'RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund',
       'COPY src ./src',
+      '# The state volume mounts here. A named volume inherits the ownership of the',
+      '# image directory it covers, so the directory has to exist and belong to the user',
+      '# the process runs as — root-owned would make the runtime-migrate job fail to',
+      '# create its database on a fresh deployment.',
+      'RUN mkdir -p /app/state && chown node:node /app/state',
       'USER node',
       `EXPOSE ${APP_PORT}`,
       `CMD ${command}`,

@@ -101,19 +101,36 @@ describe('the split topology in Compose terms', () => {
     });
   });
 
-  it('declares the four volumes with their deployment-derived names, so a backup finds them', () => {
+  it('declares the runtime volumes with their deployment-derived names, so a backup finds them', () => {
     const volumes = compose()['volumes'] as Compose;
 
-    expect(Object.keys(volumes).sort()).toEqual(['audit', 'context-package', 'graph', 'mastra-state']);
+    expect(Object.keys(volumes).sort()).toEqual(['audit', 'graph', 'mastra-state']);
     expect(volumes['audit']).toEqual({ name: 'fde-dep-01arz3ndektsv4rrffq69g5fav-audit' });
     expect(volumes['graph']).toEqual({ name: 'fde-dep-01arz3ndektsv4rrffq69g5fav-graph' });
-    expect(volumes['context-package']).toEqual({ name: 'fde-dep-01arz3ndektsv4rrffq69g5fav-context-package' });
     expect(volumes['mastra-state']).toEqual({ name: 'fde-dep-01arz3ndektsv4rrffq69g5fav-mastra-state' });
     // `:ro` is the point: the service executes the frozen package, it never writes it.
     expect(service('context-service')['volumes']).toEqual([
       'graph:/data/graph',
       'audit:/data/audit',
-      'context-package:/data/context-package:ro',
+      '../context:/data/context-package:ro',
+    ]);
+  });
+
+  it('projects the bundle-sourced volume as a bind mount and creates no volume for it', () => {
+    // A named volume here is empty on a fresh machine: the service would start with
+    // no Context Package and refuse to serve. The package is the bundle's payload, so
+    // the deployment mounts the directory `fde build` wrote. The path is relative to
+    // `deploy/`, which is where Compose resolves it from — the bundle root's `context/`.
+    const volumes = compose()['volumes'] as Compose;
+
+    expect(volumes['context-package']).toBeUndefined();
+    expect(service('ingest')['volumes']).toEqual(['../context:/data/context-package:ro']);
+    // And the deployment names the instance derives stop at the volumes a deployment
+    // actually creates.
+    expect(Object.keys(deployment(bundleTopology(), DEPLOYMENT_ID).volumes).sort()).toEqual([
+      'audit',
+      'graph',
+      'mastra-state',
     ]);
   });
 });
@@ -239,6 +256,9 @@ describe('configuration and secrets', () => {
     expect(service('ingest')['environment']).toEqual({
       CONTEXT_SERVICE_URL: 'http://context-service:8011',
       CONTEXT_PACKAGE_PATH: '/data/context-package',
+      // The path the job reads its issuer key from, so the mount and the default
+      // inside the service cannot disagree.
+      FDE_JOBS_SIGNING_KEY: '/run/secrets/fde-jobs-signing-key',
       FDE_DEPLOYMENT_ID: '${FDE_DEPLOYMENT_ID:?}',
       FDE_SOLUTION_ID: '${FDE_SOLUTION_ID:?}',
     });

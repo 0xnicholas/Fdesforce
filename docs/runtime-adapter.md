@@ -519,7 +519,7 @@ spec:
 - **一个 Environment 一个 Solution**（[样例 Solution Spec 与生成物骨架](https://github.com/0xnicholas/Fdesforce/issues/11) 已确认）；部署实例名从 `deployment_id` 派生，端口/卷名确定性生成；只有 runtime app 暴露到入口。
 - **启动顺序**：context-service graph/audit 迁移（平台）→ runtime state store 迁移（generator）→ context-service ready → ingest（不阻塞 readiness）→ runtime app ready → smoke。`migrate` 是带顺序的作业；Compose 的一次性 service 与 Helm 的 Job/initContainer 是渲染器实现差异。
 - **secret**：拓扑只含 `secretRef`；Environment 提供 store/key/version；不写 secret 值。
-- **卷**：`graph` 与 `audit` 必须不同卷；`audit` 单独备份；runtime state store 单独卷，切换 runtime 时不迁移。
+- **卷**：`graph` 与 `audit` 必须不同卷；`audit` 单独备份；runtime state store 单独卷，切换 runtime 时不迁移。卷有两种来源：`source: volume`（默认）是部署器创建的容器卷；`source: bundle` + `bundlePath` 是 Bundle 自带的 payload（冻结的 Context Package），渲染器把它渲染成 bundle 目录的相对 bind mount，并且不为它声明命名卷——一台全新机器上的命名卷是空的，服务会因为「没有 package」拒绝启动（#41）。`bundlePath` 必须留在 bundle 内，`backup` 对 payload 卷无意义（从 Release 恢复），两者都由 `checkTopology` 校验（`topology_bundle_volume_invalid`）。
 
 build 在合成后校验引用完整性：`dependsOn` / `runBefore` / `runAfter` / `startupOrder` 必须指向存在的组件或作业；端口和卷名不冲突；只有标记 `expose: true` 的 runtime app 端口进入 ingress。此外：每个单写者角色（`context-service`、`state-store`、`graph-store`、`audit-store`）在 Bundle 内最多一个组件；组件/作业的 `secretRefs` 必须被某条 `secretBindings` 解析（内联 env 的 `secretRef` 自带名字与 target）；`networks` 里恰好一个非 internal 网络（ingress 组件的落脚点与唯一出口）。这些规则在 `checkTopology`（`@fde/spec`）里，对应错误码 `topology_single_writer_invalid` / `topology_secret_binding_missing` / `topology_ingress_network_invalid` / `topology_port_conflict` / `topology_volume_conflict`。
 
@@ -530,6 +530,8 @@ build 在合成后校验引用完整性：`dependsOn` / `runBefore` / `runAfter`
 - `deploymentInstance(topology, deployment_id)` 派生全部具体名字与唯一对外 host 端口（`30000 + sha256(deployment_id)[0..4] % 20000`，绑 loopback）；渲染器只消费它，不自行推导。
 - `renderCompose` 是 v0 唯一渲染目标；Helm/airgap 在 Slice 2.6 从同一 `BundleTopology` 渲染。渲染器不猜：多步作业（`renderer_multistep_job`）、没有 exec `command` 的健康检查（`renderer_probe_missing`）、没有可继承镜像的作业 owner（`renderer_job_image_missing`）、暴露端口与 ingress 不一致（`renderer_ingress_ambiguous`）都 fail closed。
 - `HealthCheck.command`（exec 形式）与 `Job.env` 是这次实现补齐的两个 additive 字段：Compose 的健康门禁要跑命令（path/port 仍是 Helm 原生 probe 的表述），一次性作业也需要非 secret 配置（`GRAPH_PATH`、`FDE_STATE_STORE_PATH`）。
+- `Volume.source` / `Volume.bundlePath` 是 #41 补齐的 additive 字段（见 §8.3 的卷来源）。`Component.command` 也在这里被真正用起来：context-service 的片段与 generator 的 runtime 片段各自声明镜像的 CMD，部署清单因此自己说清「这个容器跑什么」，渲染器和部署执行器都不用去读 Dockerfile。
+- `platform/context-service/1.2.0` 是 v0 的平台片段：`context-package` 是 `source: bundle, bundlePath: context` 的 payload 卷，`context-service` 声明自己的启动命令，`ingest` 作业声明它读取 `fde-jobs` 私钥的路径。
 
 ## 9. `runtime-info` v1.3 握手
 

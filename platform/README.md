@@ -81,6 +81,15 @@ maintenance token must claim, `FDE_DEPLOYMENT_ID` and `FDE_SOLUTION_ID`, as
 install-time variables. It is a separate directory rather than an edit because a
 published fragment is immutable once a lock has pinned its digest.
 
+`context-service/1.2.0` fixes what 1.1.0 mounted: the Context Package was a named
+volume, which is empty on a fresh machine, so a deployment came up with no package and
+the service refused to start (correctly). The volume is now `source: bundle` with
+`bundlePath: context` — the bundle's own payload, rendered as a relative bind mount
+and declared as no volume at all. The same version states each component's startup
+`command` (the image's own `CMD`) and the path the ingest job reads its issuer key
+from, so the deployment manifest is the whole answer to "what runs, and where does it
+read from". `toolchain.yaml` pins 1.2.0.
+
 `@fde/bundle` composes it with the generator's
 `RuntimeTopology` into the single `BundleTopology` a renderer consumes.
 `toolchain.yaml` names the fragment version (`spec.contextServiceTopology`), and

@@ -54,6 +54,18 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
 
+  packages/deploy:
+    dependencies:
+      '@fde/bundle':
+        specifier: workspace:*
+        version: link:../bundle
+      '@fde/spec':
+        specifier: workspace:*
+        version: link:../spec
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+
   packages/runtime-generator:
     dependencies:
       '@fde/spec':

@@ -287,9 +287,20 @@
     "Volume": {
       "type": "object",
       "required": ["name"],
+      "description": "A container-runtime volume the deployer creates, or (`source: bundle`) the Bundle's own payload projected read-only into a container. The two are not interchangeable: a named volume on a fresh machine is empty, and a bundle directory is not deployment state.",
       "properties": {
         "name": {
           "$ref": "#/$defs/Name"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["volume", "bundle"],
+          "default": "volume"
+        },
+        "bundlePath": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+          "description": "Bundle-relative directory a `source: bundle` volume projects."
         },
         "size": {
           "type": "string",
@@ -302,6 +313,16 @@
           "type": "string",
           "maxLength": 300
         }
+      },
+      "if": {
+        "required": ["source"],
+        "properties": { "source": { "const": "bundle" } }
+      },
+      "then": {
+        "required": ["bundlePath"]
+      },
+      "else": {
+        "not": { "required": ["bundlePath"] }
       },
       "additionalProperties": false
     },

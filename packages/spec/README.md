@@ -38,7 +38,7 @@ src/
 | `checkSolution` | do the documents agree: references resolve, inputs are pinned, the lock is fresh, gates are safe? |
 | `checkContextPackage` | does the package agree with itself: files exist, terms/sources/recipes resolve, the recipe pipeline is ordered and masked, the baseline annotates real terms, the revision still describes the content? |
 | `digestContextPackage` | what is a package's content: every file but `revisions/**` and hidden debris? |
-| `checkTopology` | can a renderer build this: one exposed runtime app, one writer per singleton role, no dangling references or colliding names, distinct graph/audit volumes, every secret resolved to a binding, deployment-derived names? |
+| `checkTopology` | can a renderer build this: one exposed runtime app, one writer per singleton role, no dangling references or colliding names, distinct graph/audit volumes, bundle-sourced volumes that stay inside the bundle and are not backed up, every secret resolved to a binding, deployment-derived names? |
 | `digestFiles` / `canonicalJson` | is a rebuild byte-identical? |
 | `diffContractShape` | do `@fde/spec` and `contracts/` still describe the same document? |
 

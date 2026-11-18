@@ -226,9 +226,16 @@ The order is fixed (`docs/runtime-adapter.md` §4.4):
 │   ├── migration-plan.json     # platform migrate + runtime state migration
 │   └── smoke.mjs               # the post-deploy acceptance script (`fde install verify`'s sibling)
 ├── contract-tests/**           # the A-case plan's assets
-├── context/<ccp>/**            # the frozen Context Package, revision included
+├── context/**                  # the frozen Context Package, revision included
 └── mastra-app/**               # the generated runtime app, bundle-root-relative
 ```
+
+The Context Package lands in the directory the composed topology's `source: bundle`
+volume projects (`bundlePath`; `context/` in the v0 platform fragment), because that
+is the directory the rendered Compose file mounts read-only. Writing it anywhere else
+would hand the deployment an empty volume and a service that refuses to start, so a
+fragment with no bundle-sourced volume (or more than one) is `bundle_volume_missing` /
+`bundle_volume_ambiguous`.
 
 `bundle.json.digest` addresses the **payload** — the app, contract tests, the
 topology, the Compose file, the migration plan, the frozen CCP and `NOTICE`.
@@ -416,9 +423,15 @@ node deploy/smoke.mjs --base-url http://127.0.0.1:<published port> \
 ```
 
 Flags fall back to `FDE_SMOKE_BASE_URL`, `FDE_SMOKE_CONTEXT_SERVICE_URL`,
-`FDE_SMOKE_TOKEN`, `FDE_SMOKE_AUDIT_TOKEN`, `FDE_SMOKE_CAPABILITY` and
-`FDE_SMOKE_TIMEOUT`; exit 0 means every step held, 1 means one failed (the reason
-names the step), 2 means the invocation is unusable.
+`FDE_SMOKE_TOKEN`, `FDE_SMOKE_AUDIT_TOKEN`, `FDE_SMOKE_CAPABILITY`, `FDE_SMOKE_STEPS`
+and `FDE_SMOKE_TIMEOUT`; exit 0 means every selected step held, 1 means one failed
+(the reason names the step), 2 means the invocation is unusable.
+
+`--steps healthz,readyz,runtime-info` stops after the startup handshake: the
+deployment is up, ready and answering the contract, with no Run started — which is
+why that selection needs no credential. Steps always run in the order above whatever
+order they were named in, and a selection that cannot work (`provenance` without
+`run`) is a usage error rather than a step that silently does nothing.
 
 `--token` is the caller credential the Run API accepts; `--audit-token` is the
 `ExecutionContext` that reads the audit trail and falls back to `--token` when a
@@ -440,12 +453,13 @@ the same file is a pure function of the Spec (its default capability). The
 provenance step needs a URL it can reach — run it from the bundle network, or pass
 the address the operator reached context-service on.
 
-Two steps depend on components that are still landing: the Run's `phase=run`
-Decision is the audit write path (#37/#42), and context-service itself is #35–#40.
-Against a Slice-1 bundle the smoke therefore fails at `run` with "no Decision was
-written" — deliberately, because a deployment that cannot account for its Run is
-not a passing deployment. It turns green with those tickets, and #41 is what runs it
-against a real Compose bundle.
+The first three steps are what #41 runs against a real deployment: `@fde/deploy`
+boots the built bundle in the order `deploy/compose.yaml` states (migrate →
+context-service → ingest → runtime-migrate → mastra-app) and executes
+`deploy/smoke.mjs --steps healthz,readyz,runtime-info`. The Run and provenance steps
+need a model endpoint and turn green with #42; a full smoke against a Slice-1 bundle
+still stops at `run` with "no Decision was written", deliberately — a deployment that
+cannot account for its Run is not a passing deployment.
 
 ## Why `validate` and `lock --check` are separate
 

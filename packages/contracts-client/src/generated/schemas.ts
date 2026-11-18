@@ -136,8 +136,12 @@ export interface Component {
   resources?: ResourceSpec;
 }
 
+/** A container-runtime volume the deployer creates, or (`source: bundle`) the Bundle's own payload projected read-only into a container. The two are not interchangeable: a named volume on a fresh machine is empty, and a bundle directory is not deployment state. */
 export interface Volume {
   name: Name;
+  source?: "volume" | "bundle";
+  /** Bundle-relative directory a `source: bundle` volume projects. */
+  bundlePath?: string;
   size?: string;
   backup?: boolean;
   description?: string;

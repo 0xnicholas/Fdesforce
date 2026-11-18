@@ -237,7 +237,7 @@ class ServiceProcess:
         (data / "audit").mkdir(parents=True, exist_ok=True)
         # The package is the bundle's read-only input, not the service's output: it is
         # copied beside the volumes rather than into one, exactly as the topology mounts
-        # it (`platform/context-service/1.1.0/topology.yaml`).
+        # it (`platform/context-service/<pinned>/topology.yaml`).
         package_root = context_package if context_package is not None else REFERENCE_PACKAGE
         shutil.copytree(package_root, data / "context-package", dirs_exist_ok=True)
 

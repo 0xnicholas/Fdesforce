@@ -8,6 +8,14 @@
  * the other is a deployment that comes up and then cannot serve.
  */
 
+/**
+ * The process the image starts, and the command the topology declares for it.
+ * One constant, because the Dockerfile's `CMD` and the deployment manifest must
+ * start the same program — a deployer that runs `command` from the Compose file is
+ * not supposed to guess from the image.
+ */
+export const APP_ENTRYPOINT: ReadonlyArray<string> = ['node', '--experimental-strip-types', 'src/index.ts'];
+
 /** Container port the runtime app listens on. The ingress mapping is the renderer's (#32). */
 export const APP_PORT = 4111;
 
@@ -88,6 +96,15 @@ export const IDENTITY_ENV = {
   /** A mounted PEM; wins over the inline key. */
   signingKeyFile: 'FDE_SIGNING_KEY_FILE',
 } as const;
+
+/**
+ * The Environment-scoped identity source as the deployment delivers it (§4.3): the
+ * customer store entry, and the file it is mounted at. The profile names the subjects
+ * a Run runs as, so it is deploy data — like the key, it travels by mount and never
+ * through the bundle or an `Environment.values` entry.
+ */
+export const IDENTITY_PROFILE_SECRET = { store: 'customer', key: 'fde/identity-profile' } as const;
+export const IDENTITY_PROFILE_MOUNT_PATH = '/run/secrets/identity-profile';
 
 /**
  * The `mastra-app` issuer's private key as the deployment delivers it (§5.4): the

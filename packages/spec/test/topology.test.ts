@@ -434,3 +434,49 @@ describe('volumes and naming', () => {
     expect(report.warnings.map((warning) => warning.code)).toContain('topology_volume_unused');
   });
 });
+
+describe('bundle-sourced volumes', () => {
+  /** The document with the frozen Context Package projected into context-service. */
+  const withBundleVolume = (volume: Mutable): Mutable => {
+    const copy = document() as Mutable;
+    (spec(copy)['volumes'] as Mutable[]).push({ name: 'context-package', ...volume });
+    (components(copy)[1]!['volumes'] as Mutable[]).push({ name: 'context-package', mountPath: '/data/context-package', readOnly: true });
+    return copy;
+  };
+
+  it('accepts a volume the bundle projects read-only', () => {
+    const report = checkTopology(topology2(withBundleVolume({ source: 'bundle', bundlePath: 'context' })));
+
+    expect(report.errors, JSON.stringify(report.errors, null, 2)).toEqual([]);
+  });
+
+  it('rejects a bundle path that leaves the bundle', () => {
+    // The projected directory is what makes the deployment root mean something: a
+    // `..` here points the container at whatever sits beside the bundle.
+    // The grammar rejects a leading `/`, a trailing `/` and an empty segment; these
+    // spell a valid-looking relative path and still point outside the bundle.
+    for (const bundlePath of ['.', '..', 'context/.', 'context/..', 'context/../deploy']) {
+      const report = checkTopology(topology2(withBundleVolume({ source: 'bundle', bundlePath })));
+
+      expect(codes(report), bundlePath).toContain('topology_bundle_volume_invalid');
+    }
+  });
+
+  it('rejects backing up the bundle payload', () => {
+    // The package is recoverable from the release it was installed from; a backup
+    // would promise a second copy of an artifact that is not deployment state.
+    const report = checkTopology(
+      topology2(withBundleVolume({ source: 'bundle', bundlePath: 'context', backup: true })),
+    );
+
+    expect(codes(report)).toContain('topology_bundle_volume_invalid');
+  });
+
+  it('rejects two volumes projecting one bundle directory', () => {
+    const copy = withBundleVolume({ source: 'bundle', bundlePath: 'context' });
+    (spec(copy)['volumes'] as Mutable[]).push({ name: 'package-copy', source: 'bundle', bundlePath: 'context' });
+    const report = checkTopology(topology2(copy));
+
+    expect(codes(report)).toContain('topology_volume_conflict');
+  });
+});
