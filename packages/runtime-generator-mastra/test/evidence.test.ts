@@ -66,6 +66,7 @@ interface Decision {
 }
 
 interface EvidenceModule {
+  answerOf(result: unknown): Record<string, unknown>;
   citedValues(answer: unknown): unknown[];
   snapshotsOf(
     steps: Record<string, { status?: string; output?: unknown } | undefined>,
@@ -118,6 +119,22 @@ beforeEach(async () => {
 });
 afterEach(() => {
   tree.cleanup();
+});
+
+describe('the answer a Run publishes', () => {
+  it('publishes an object answer as itself', () => {
+    expect(evidence.answerOf({ outcome: 'approve' })).toEqual({ outcome: 'approve' });
+  });
+
+  it('keeps a non-object answer instead of dropping it', () => {
+    // A workflow's output is its last step's output, and a Tool may answer with a
+    // string or a list. `RunStatus.output` is an open object, so the value is carried
+    // under `value` — an auditor has to be able to recompute `output_digest` from it.
+    expect(evidence.answerOf('approved')).toEqual({ value: 'approved' });
+    expect(evidence.answerOf([1, 2])).toEqual({ value: [1, 2] });
+    // Nothing to publish is an empty object, not `{value: undefined}`.
+    expect(evidence.answerOf(undefined)).toEqual({});
+  });
 });
 
 describe('the values an answer cites', () => {
@@ -289,6 +306,8 @@ describe('the `phase=run` Decision', () => {
     });
     expect(decision['output_digest']).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(decision['classification']).toBe('restricted');
+    // §8 requires the field of a production Decision; nothing fell back here.
+    expect(decision['fallback_used']).toBe(false);
 
     expect(decision.evidence).toEqual([
       { type: 'retrieval', retrieval_id: 'ret_01ARZ3NDEKTSV4RRFFQ69G5FAV', snapshot_digest: `sha256:${'a'.repeat(64)}` },
@@ -299,7 +318,7 @@ describe('the `phase=run` Decision', () => {
         source_ref: 'claims-db://public.claims/C-1001',
         retrieval_id: 'ret_01ARZ3NDEKTSV4RRFFQ69G5FAV',
       },
-      { type: 'run_artifact', run_id: DECISION_BASE.run_id, step_id: 'triage', path: 'output', digest: decision['output_digest'] },
+      { type: 'run_artifact', run_id: DECISION_BASE.run_id, step_id: 'triage', path: 'final_answer', digest: decision['output_digest'] },
     ]);
 
     // A run Decision is a summary, not an action: §6.2 says it carries no
@@ -341,6 +360,9 @@ describe('the `phase=run` Decision', () => {
 
     expect(decision).not.toHaveProperty('evidence');
     expect(decision).not.toHaveProperty('classification');
+    // No model produced an answer, so no model is named — and no fallback either.
+    expect(decision).not.toHaveProperty('model');
+    expect(decision).not.toHaveProperty('fallback_used');
     expect(decision).toHaveProperty('decision_id');
   });
 });

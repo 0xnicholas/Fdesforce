@@ -462,12 +462,18 @@ show what the answer rests on, in the retrieved item's own terms.
 
 **The Decision.** Every terminating Run writes one `phase=run` Decision: succeeded,
 failed or cancelled (§8). It carries the retrieval snapshots it used, a
-`graph_entity` entry per cited item, the answer as a `run_artifact` with its digest,
-`input_digest`, the model and the *prompt version* — the Agent id plus the lock
-digest of the prompt file, so "which instruction text produced this" is answerable
-years later — and the strictest `classification` over what it retrieved (§7,
-unclassified counts as `restricted`). It carries no `invocation_id`, no `action` and
-no `parent_decision_id`: a run Decision is a summary, not an action (§6.2).
+`graph_entity` entry per cited item, the answer as a `run_artifact`
+(`path: final_answer`, digested the way `output_digest` is — §6.5's "same
+convention", and the rule §4.2 states for `from: input`), `input_digest`, the model,
+`fallback_used: false` (one call, no fallback path to have taken) and the *prompt
+version* — the Agent id plus the lock digest of the prompt file, so "which
+instruction text produced this" is answerable years later — and the strictest
+`classification` over what it retrieved (§7, unclassified counts as `restricted`).
+It carries no `invocation_id`, no `action` and no `parent_decision_id`: a run
+Decision is a summary, not an action (§6.2). `status=unknown` and `retention_class`
+are absent by construction, not by oversight: the first describes a side effect whose
+completion is in doubt (§7.4), the second belongs to the Policy layer this slice does
+not have.
 
 The write is idempotent by `decision_id` (§4.2) and is made with a *fresh*
 ExecutionContext per call, because `jti` is single use. It also ignores the Run's

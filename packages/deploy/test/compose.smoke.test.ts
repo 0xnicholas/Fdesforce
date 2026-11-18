@@ -613,6 +613,9 @@ describe('a bundle comes up green on one machine', () => {
       actor: { type: 'user', id: 'adjuster-1' },
       trace_id: traceId,
       model: { provider: 'azure-openai', model: 'gpt-5.1', version: '2026-10-01' },
+      // §8: the model that answered, the prompt it was generated from, and that nothing
+      // fell back — one call, to the pinned Profile's model.
+      fallback_used: false,
       prompt_version: expect.stringMatching(/^triage-agent@sha256:[0-9a-f]{64}$/),
       // §7: the strictest classification over what was retrieved, and an unclassified
       // item counts as `restricted` — so the number is derived, not assumed.
@@ -639,7 +642,7 @@ describe('a bundle comes up green on one machine', () => {
           type: 'run_artifact',
           run_id: runId,
           step_id: 'triage',
-          path: 'output',
+          path: 'final_answer',
           digest: provenance.body.decision.output_digest,
         },
       ]),

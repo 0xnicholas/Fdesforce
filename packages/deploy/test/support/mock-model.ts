@@ -12,6 +12,11 @@
  * pass whether or not the retrieval reached the model; this one can only produce
  * `source_ref@version` if the prompt carried the retrieval snapshot, so a Run that
  * returns a real citation proves the whole §11.1 path.
+ *
+ * `@fde/runtime-generator-mastra`'s end-to-end suite has its own stub of this shape
+ * rather than importing this one: a test helper shared across packages couples their
+ * releases, and the two decide "hold the call" differently (here the test flips a
+ * switch; there the stub reads the prompt).
  */
 
 export interface ModelRequest {

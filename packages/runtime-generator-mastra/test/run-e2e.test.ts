@@ -182,6 +182,11 @@ const startContextService = async (): Promise<Stub> => {
  * The deterministic model endpoint (#42, ADR-0003): an OpenAI-compatible chat
  * completion whose answer is derived from the evidence the prompt carried, so the
  * citation the Run returns proves the retrieval reached the model.
+ *
+ * Deliberately not shared with `@fde/deploy`'s smoke stub: two suites, two claims —
+ * this one holds a call open by inspecting the prompt it was sent, the bundle smoke
+ * holds one by a switch the test flips — and a test helper imported across packages
+ * couples their release. The fixtures in this package take the same line already.
  */
 const startModel = async (): Promise<Stub & { aborted: number }> => {
   const requests: Recorded[] = [];
@@ -429,6 +434,7 @@ describe('a read-only Run', () => {
       actor: { type: 'user', id: 'adjuster-1', display: 'Ada Adjuster' },
       trace_id: created.body['trace_id'],
       model: { provider: 'azure-openai', model: 'gpt-5.1', version: '2026-10-01' },
+      fallback_used: false,
       prompt_version: expect.stringMatching(/^triage-agent@sha256:[0-9a-f]{64}$/),
       classification: 'internal',
     });
@@ -452,7 +458,7 @@ describe('a read-only Run', () => {
           type: 'run_artifact',
           run_id: created.body['run_id'],
           step_id: 'triage',
-          path: 'output',
+          path: 'final_answer',
           digest: decision?.['output_digest'],
         },
       ]),
