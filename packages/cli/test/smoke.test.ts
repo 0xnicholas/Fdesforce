@@ -7,10 +7,12 @@
 // requests the stub saw is what makes "it covers those five" a fact rather than a
 // comment: a script that quietly stopped calling an endpoint would still exit 0.
 import { spawn } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -18,6 +20,8 @@ import { makeSandbox, type Sandbox } from './support/sandbox.js';
 
 const DEPLOYMENT_ID = 'dep_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 const TOKEN = 'header.payload.signature';
+/** The `ExecutionContext` that reads the audit trail; it never lands in the evidence. */
+const AUDIT_TOKEN = 'auditor.payload.signature';
 
 let sandbox: Sandbox;
 
@@ -138,19 +142,37 @@ const runStatus = (overrides: Record<string, unknown> = {}): RouteReply => ({
   },
 });
 
-const provenance = (): RouteReply => ({
+/** The `phase=run` Decision a succeeded Run writes (§8): what the evidence is made of. */
+const DECISION = {
+  decision_id: DECISION_ID,
+  run_id: RUN_ID,
+  phase: 'run',
+  status: 'succeeded',
+  model: { provider: 'azure-openai', model: 'gpt-5.1', version: '2026-10-01' },
+  fallback_used: false,
+  prompt_version: `triage-agent@sha256:${'d'.repeat(64)}`,
+  output_digest: `sha256:${'e'.repeat(64)}`,
+};
+
+const provenance = (decision: Record<string, unknown> = DECISION): RouteReply => ({
   status: 200,
   body: {
     decision_id: DECISION_ID,
     provenance_id: `prov_${'C'.repeat(26)}`,
     trace_id: TRACE_ID,
     created_at: '2026-11-15T09:00:04.000Z',
-    decision: { decision_id: DECISION_ID, phase: 'run', status: 'succeeded' },
+    decision: { ...decision },
     prov_o: { '@context': 'https://www.w3.org/ns/prov#' },
     lineage: [],
     verification: { status: 'valid' },
   },
 });
+
+/** A Decision field removed, as a deployment with a different shape would omit it. */
+const without = (record: Record<string, unknown>, key: string): Record<string, unknown> => {
+  const { [key]: _dropped, ...rest } = record;
+  return rest;
+};
 
 /** The deployed bundle, as the smoke sees it. */
 function healthyRoutes(overrides: Record<string, Handler> = {}): Record<string, Handler> {
@@ -163,7 +185,7 @@ function healthyRoutes(overrides: Record<string, Handler> = {}): Record<string, 
       body: { run_id: RUN_ID, trace_id: TRACE_ID, status: 'queued', stream_url: `/v1/runs/${RUN_ID}/stream` },
     }),
     'GET /v1/runs/': () => runStatus(),
-    'GET /v1/provenance/': provenance,
+    'GET /v1/provenance/': () => provenance(),
     ...overrides,
   };
 }
@@ -212,6 +234,10 @@ describe('the bundle smoke script', () => {
     expect(text).toContain('FDE_SMOKE_BASE_URL');
     expect(text).toContain('FDE_SMOKE_CONTEXT_SERVICE_URL');
     expect(text).toContain('FDE_SMOKE_TOKEN');
+    // The gate's two inputs are deployment facts too: where the model answered, and
+    // where the operator keeps the record. Neither is a property of the Spec.
+    expect(text).toContain('FDE_SMOKE_MODEL_ENDPOINT');
+    expect(text).toContain('FDE_SMOKE_EVIDENCE');
   });
 
   it('walks healthz, readyz, runtime-info, POST runs and provenance against a deployed bundle', async () => {
@@ -537,6 +563,237 @@ describe('--steps: the handshake a deployment can run before it serves Runs', ()
       expect(result.out).toContain('smoke: 1 passed');
     } finally {
       await runtime.close();
+    }
+  });
+});
+
+describe('--evidence: the record a real-model gate keeps (#43)', () => {
+  const MODEL_ENDPOINT = 'https://acme.openai.azure.com/openai/v1';
+
+  const withEvidence = (runtime: Stub, contextService: Stub, evidencePath: string, extra: string[] = []): string[] => [
+    '--base-url',
+    runtime.url,
+    '--context-service-url',
+    contextService.url,
+    '--token',
+    TOKEN,
+    '--audit-token',
+    AUDIT_TOKEN,
+    '--model-endpoint',
+    MODEL_ENDPOINT,
+    '--evidence',
+    evidencePath,
+    '--json',
+    ...extra,
+  ];
+
+  it('records the endpoint, the model version and the Run it saw succeed', async () => {
+    const runtime = await startStub(healthyRoutes());
+    const contextService = await startStub(healthyRoutes());
+    const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
+    try {
+      const evidencePath = join(dir, 'release', 'real-model-smoke.json');
+      const result = await runScript(withEvidence(runtime, contextService, evidencePath));
+
+      expect(result.code, result.err).toBe(0);
+      const summary = JSON.parse(result.out) as { ok: boolean; evidence_path: string };
+      expect(summary.ok).toBe(true);
+      expect(summary.evidence_path).toBe(evidencePath);
+
+      const text = readFileSync(evidencePath, 'utf8');
+      const evidence = JSON.parse(text) as Record<string, unknown>;
+      expect(evidence).toMatchObject({
+        evidence_version: 1,
+        kind: 'real-model-smoke',
+        // The four facts the gate exists to record (#43): where the model answered,
+        // which version the audit trail names, and the Run that proves both.
+        endpoint: MODEL_ENDPOINT,
+        model: { provider: 'azure-openai', model: 'gpt-5.1', version: '2026-10-01' },
+        run_id: RUN_ID,
+        decision_id: DECISION_ID,
+        // What binds the evidence to the deployment and to the answer.
+        trace_id: TRACE_ID,
+        capability_id: 'document-triage',
+        contract_version: '1.4.0',
+        fallback_used: false,
+        prompt_version: DECISION.prompt_version,
+        output_digest: DECISION.output_digest,
+        warnings: [],
+      });
+      expect(evidence['steps']).toEqual([
+        { step: 'healthz', status: 'passed' },
+        { step: 'readyz', status: 'passed' },
+        { step: 'runtime-info', status: 'passed', detail: '1.4.0' },
+        { step: 'run', status: 'passed', detail: RUN_ID },
+        { step: 'provenance', status: 'passed', detail: DECISION_ID },
+      ]);
+      expect(String(evidence['recorded_at'])).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/);
+
+      // A credential is a secret, not evidence: neither token may reach the file.
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain(AUDIT_TOKEN);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await runtime.close();
+      await contextService.close();
+    }
+  });
+
+  it('strips a credential out of the endpoint before recording it', async () => {
+    const runtime = await startStub(healthyRoutes());
+    const contextService = await startStub(healthyRoutes());
+    const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
+    try {
+      const evidencePath = join(dir, 'evidence.json');
+      const args = withEvidence(runtime, contextService, evidencePath);
+      // `user:secret@` is how a deployment might present a legacy endpoint; an
+      // endpoint is an address in the record, and a password in it would be a leak.
+      args[args.indexOf('--model-endpoint') + 1] = 'https://deployer:s3cret@models.example.com/openai/v1';
+      const result = await runScript(args);
+
+      expect(result.code, result.err).toBe(0);
+      const text = readFileSync(evidencePath, 'utf8');
+      expect((JSON.parse(text) as Record<string, unknown>)['endpoint']).toBe('https://models.example.com/openai/v1');
+      expect(text).not.toContain('s3cret');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await runtime.close();
+      await contextService.close();
+    }
+  });
+
+  it('refuses an invocation that would keep a half record, before it starts anything', async () => {
+    const runtime = await startStub(healthyRoutes());
+    const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
+    try {
+      const evidencePath = join(dir, 'evidence.json');
+      for (const [args, reason] of [
+        // The ids come from `run` and `provenance`; without both there is nothing to record.
+        [['--evidence', evidencePath, '--model-endpoint', MODEL_ENDPOINT, '--steps', 'healthz,readyz,runtime-info'], 'full smoke'],
+        // An endpoint is a record field, so it is meaningless without a record.
+        [['--model-endpoint', MODEL_ENDPOINT], '--evidence'],
+        [['--evidence', evidencePath], '--model-endpoint'],
+        [['--evidence', '', '--model-endpoint', MODEL_ENDPOINT], 'needs a path'],
+        [['--evidence', evidencePath, '--model-endpoint', 'models.example.com'], 'http(s)'],
+        [['--evidence', evidencePath, '--model-endpoint', 'ftp://models.example.com/v1'], 'http(s)'],
+      ] as const) {
+        const result = await runScript(['--base-url', runtime.url, ...args]);
+
+        expect(result.code, args.join(' ')).toBe(2);
+        expect(result.err, args.join(' ')).toContain(reason);
+      }
+
+      expect(runtime.requests).toEqual([]);
+      expect(existsSync(evidencePath)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await runtime.close();
+    }
+  });
+
+  it('refuses a Decision that cannot account for the endpoint the record names', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
+    try {
+      const cases = [
+        [without(DECISION, 'model'), /names no model/],
+        [{ ...DECISION, fallback_used: true }, /fell back/],
+        [{ ...DECISION, status: 'failed' }, /does not describe a successful run/],
+        [{ ...DECISION, run_id: `run_${'Z'.repeat(26)}` }, /not the Run/],
+      ] as const;
+
+      for (const [decision, reason] of cases) {
+        const runtime = await startStub(healthyRoutes());
+        const contextService = await startStub(healthyRoutes({ 'GET /v1/provenance/': () => provenance(decision) }));
+        const evidencePath = join(dir, 'evidence.json');
+        try {
+          const result = await runScript(withEvidence(runtime, contextService, evidencePath));
+
+          expect(result.code, JSON.stringify(decision)).toBe(1);
+          const summary = JSON.parse(result.out) as { errors: Array<{ step: string; message: string }> };
+          expect(summary.errors[0]?.step).toBe('provenance');
+          expect(summary.errors[0]?.message).toMatch(reason);
+          // Evidence is written only for a whole, true record: a failed gate leaves none.
+          expect(existsSync(evidencePath), JSON.stringify(decision)).toBe(false);
+        } finally {
+          await runtime.close();
+          await contextService.close();
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves no evidence when a step before the Run fails', async () => {
+    const runtime = await startStub(
+      healthyRoutes({
+        'GET /readyz': () => ({ status: 503, body: { status: 'not_ready', reasons: ['handshake_failed'] } }),
+      }),
+    );
+    const contextService = await startStub(healthyRoutes());
+    const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
+    try {
+      const evidencePath = join(dir, 'evidence.json');
+      const result = await runScript(withEvidence(runtime, contextService, evidencePath));
+
+      expect(result.code).toBe(1);
+      expect(existsSync(evidencePath)).toBe(false);
+      expect(runtime.requests.some((request) => request.method === 'POST')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await runtime.close();
+      await contextService.close();
+    }
+  });
+
+  it('reads the endpoint and the evidence path from the environment like every other input', async () => {
+    const runtime = await startStub(healthyRoutes());
+    const contextService = await startStub(healthyRoutes());
+    const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
+    try {
+      const evidencePath = join(dir, 'evidence.json');
+      const result = await runScript([], {
+        FDE_SMOKE_BASE_URL: runtime.url,
+        FDE_SMOKE_CONTEXT_SERVICE_URL: contextService.url,
+        FDE_SMOKE_TOKEN: TOKEN,
+        FDE_SMOKE_AUDIT_TOKEN: AUDIT_TOKEN,
+        FDE_SMOKE_MODEL_ENDPOINT: MODEL_ENDPOINT,
+        FDE_SMOKE_EVIDENCE: evidencePath,
+      });
+
+      expect(result.code, result.err).toBe(0);
+      expect(existsSync(evidencePath)).toBe(true);
+      expect(result.out).toContain(`evidence: ${evidencePath}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await runtime.close();
+      await contextService.close();
+    }
+  });
+
+  it('refuses a provenance document that describes a different Run, evidence or not', async () => {
+    const runtime = await startStub(healthyRoutes());
+    const contextService = await startStub(
+      healthyRoutes({ 'GET /v1/provenance/': () => provenance({ ...DECISION, run_id: `run_${'Z'.repeat(26)}` }) }),
+    );
+    try {
+      const result = await runScript([
+        '--base-url',
+        runtime.url,
+        '--context-service-url',
+        contextService.url,
+        '--token',
+        TOKEN,
+        '--json',
+      ]);
+
+      expect(result.code).toBe(1);
+      const summary = JSON.parse(result.out) as { errors: Array<{ step: string; message: string }> };
+      expect(summary.errors[0]?.step).toBe('provenance');
+      expect(summary.errors[0]?.message).toMatch(/not the Run/);
+    } finally {
+      await runtime.close();
+      await contextService.close();
     }
   });
 });

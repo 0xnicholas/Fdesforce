@@ -145,7 +145,9 @@ mastra-app (handshake)` — and then driven end to end:
   and no backend-internal id (C11/C12/C14, A5, A8);
 - a cancelled Run: `run.cancelled`, the model call aborted in flight, and the
   cancelled Run's Decision in the audit store while the completed Run keeps its own;
-- the bundle's own A1/A2/A5/A8 contract scripts and its five-step `deploy/smoke.mjs`.
+- the bundle's own A1/A2/A5/A8 contract scripts and its five-step `deploy/smoke.mjs`,
+  run with `--model-endpoint`/`--evidence` so the rehearsal also writes and checks the
+  record the manual real-model gate keeps ([`docs/real-model-smoke.md`](../../docs/real-model-smoke.md)).
 
 The smoke is its own suite because it needs a Python interpreter with
 context-service's dependencies and occupies the deployment's fixed ports:

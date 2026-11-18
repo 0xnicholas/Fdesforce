@@ -723,13 +723,20 @@ describe('a bundle comes up green on one machine', () => {
     expect(identity.stdout).toContain('A8: ok');
   }, STEP_TIMEOUT_MS);
 
-  it('passes the bundle\'s own smoke, all five steps, against the deployment', async () => {
+  it('passes the bundle\'s own smoke — all five steps, and the gate\'s evidence — against the deployment', async () => {
     // `deploy/smoke.mjs` is the artifact an operator runs after `docker compose up`:
     // healthz → readyz → runtime-info → POST /v1/runs (+ idempotent replay) → the
     // decision's provenance. It carries no address and no credential, so both arrive
     // from the deployment: the Run API's caller token, and an auditor ExecutionContext
     // for the audit surface.
+    //
+    // `--evidence` is the real-model gate (#43) in rehearsal: the same five steps plus
+    // the record a Release keeps. CI supplies the deterministic endpoint here, which is
+    // exactly the point — the mechanism is exercised on every run, while the gate's one
+    // real-endpoint execution is the manual/pre-release action `docs/real-model-smoke.md`
+    // documents.
     const script = join(bundleDir, 'deploy/smoke.mjs');
+    const evidencePath = join(work, 'release-evidence/real-model-smoke.json');
     const auditor = executionContext({
       signingKeyPem,
       traceId: newTraceId(),
@@ -745,6 +752,10 @@ describe('a bundle comes up green on one machine', () => {
       'compose-smoke-caller',
       '--audit-token',
       auditor,
+      '--model-endpoint',
+      model.url,
+      '--evidence',
+      evidencePath,
     ]);
 
     expect(run.stdout).toContain('healthz ok');
@@ -752,6 +763,38 @@ describe('a bundle comes up green on one machine', () => {
     expect(run.stdout).toContain('runtime-info ok — 1.4.0');
     expect(run.stdout).toContain('run ok — run_');
     expect(run.stdout).toContain('provenance ok — dec_');
+    expect(run.stdout).toContain(`evidence: ${evidencePath}`);
     expect(run.stdout).toContain('smoke: 5 passed');
+
+    // The record names the Run it saw, the model the Decision pinned, and the endpoint
+    // it was told about — the four facts #43 asks a real-model gate to keep.
+    const text = readFileSync(evidencePath, 'utf8');
+    const evidence = JSON.parse(text) as Record<string, any>;
+    expect(evidence).toMatchObject({
+      evidence_version: 1,
+      kind: 'real-model-smoke',
+      endpoint: model.url,
+      capability_id: 'document-triage',
+      model: { provider: 'azure-openai', model: 'gpt-5.1', version: '2026-10-01' },
+      fallback_used: false,
+      contract_version: '1.4.0',
+    });
+    expect(evidence['run_id']).toMatch(/^run_[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(evidence['decision_id']).toMatch(/^dec_[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(evidence['trace_id']).toMatch(/^[0-9a-f]{32}$/);
+    expect(evidence['prompt_version']).toMatch(/^triage-agent@sha256:[0-9a-f]{64}$/);
+    expect(evidence['output_digest']).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect((evidence['steps'] as Array<{ step: string; status: string }>).map((step) => `${step.step}:${step.status}`)).toEqual([
+      'healthz:passed',
+      'readyz:passed',
+      'runtime-info:passed',
+      'run:passed',
+      'provenance:passed',
+    ]);
+
+    // Neither the caller credential nor the model secret is evidence.
+    expect(text).not.toContain('compose-smoke-caller');
+    expect(text).not.toContain('ci-model-key');
+    expect(text).not.toContain(auditor);
   }, STEP_TIMEOUT_MS);
 });

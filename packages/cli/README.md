@@ -423,9 +423,10 @@ node deploy/smoke.mjs --base-url http://127.0.0.1:<published port> \
 ```
 
 Flags fall back to `FDE_SMOKE_BASE_URL`, `FDE_SMOKE_CONTEXT_SERVICE_URL`,
-`FDE_SMOKE_TOKEN`, `FDE_SMOKE_AUDIT_TOKEN`, `FDE_SMOKE_CAPABILITY`, `FDE_SMOKE_STEPS`
-and `FDE_SMOKE_TIMEOUT`; exit 0 means every selected step held, 1 means one failed
-(the reason names the step), 2 means the invocation is unusable.
+`FDE_SMOKE_TOKEN`, `FDE_SMOKE_AUDIT_TOKEN`, `FDE_SMOKE_CAPABILITY`, `FDE_SMOKE_STEPS`,
+`FDE_SMOKE_MODEL_ENDPOINT`, `FDE_SMOKE_EVIDENCE` and `FDE_SMOKE_TIMEOUT`; exit 0
+means every selected step held, 1 means one failed (the reason names the step), 2
+means the invocation is unusable.
 
 `--steps healthz,readyz,runtime-info` stops after the startup handshake: the
 deployment is up, ready and answering the contract, with no Run started — which is
@@ -449,6 +450,19 @@ inventing one; a token the script cannot read gets a fresh trace.
 | `runtime-info` | `contract_version` is on the `fde.runtime/v1` line, `service` is `runtime-app`, and the aggregate lists a `context-service` component |
 | `run` | `POST /v1/runs` under a fresh `Idempotency-Key` returns a `run_id`, the same key and payload replay it, the Run reaches `succeeded`, and it wrote a Decision |
 | `provenance` | `GET /v1/provenance/{decision_id}` returns that Decision with its PROV-O lineage, carrying the caller's bearer token and no backend-internal name (C14) |
+
+`--model-endpoint <url>` + `--evidence <path>` turn the invocation into the real-model
+gate (#43, [`docs/real-model-smoke.md`](../../docs/real-model-smoke.md)): the same five
+steps against a deployment's real Model Profile endpoint, plus the JSON record a
+Release keeps — `endpoint`, `model` (provider, model and the immutable version read
+back from the Run's `phase=run` Decision), `run_id`, `decision_id`, `trace_id`, the
+contract version, the prompt version and answer digest, and the steps that held.
+Evidence requires the full selection and an http(s) endpoint; it is written only after
+every step passed, and no credential reaches it (a `user:password@` in the endpoint is
+stripped). A Decision that names no model, falls back, or will not say whether it fell
+back fails the gate instead of producing a record. CI runs exactly this against the
+deterministic endpoint, so the mechanism is exercised on every `pnpm test:compose`;
+only the real-endpoint execution is manual.
 
 The script carries no address, no token and no key: endpoints and the credentials
 arrive by flag or environment, so one artifact is deployable to every customer and

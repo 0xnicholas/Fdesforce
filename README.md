@@ -115,4 +115,9 @@ cites the retrieval items it used, a `phase=run` Decision readable through
 `/v1/provenance/{decision_id}` without a backend-internal id, and a cancellation
 whose Decision still lands. The model is a deterministic OpenAI-compatible endpoint
 in CI, addressed through the same `FDE_MODEL_BASE_URL`/`FDE_MODEL_API_KEY` a customer
-deployment uses for its own. What remains is the real-model smoke: #43.
+deployment uses for its own. The real-model smoke (#43) is the slice's one manual,
+pre-release action: the bundle's own smoke, pointed at an Environment's real Model
+Profile endpoint, writes the evidence a Release keeps — endpoint, model version,
+`run_id`, `decision_id`. CI rehearses that mechanism against the deterministic
+endpoint; the gate and what it does (not) prove are
+[`docs/real-model-smoke.md`](docs/real-model-smoke.md).

@@ -122,7 +122,7 @@ flowchart LR
 **验收标准**：
 
 - 全新机器上 `docker compose up` 后 §9.2 启动顺序全绿；`GET /v1/runtime-info` 握手成功（C9）。
-- 一条真实模型 endpoint 的 smoke Run 通过（验证 Mastra tool-calling 的真实行为；CI 用确定性 mock）。
+- 一条真实模型 endpoint 的 smoke Run 通过（验证 Mastra tool-calling 的真实行为；CI 用确定性 mock；手动/预发 gate 与证据格式见 [`real-model-smoke.md`](real-model-smoke.md)）。
 - Conformance C1–C15 接入 runner 并全过。
 - Semantica pin 在 0.7.x，生成代码的 import 对照 pinned wheel 验证（消除 prototype 的"asserted, not pinned"缺口）。
 - 同 Spec + lock + toolchain 两次 build 产出同 digest 的 Bundle。
@@ -176,7 +176,7 @@ flowchart LR
 实施期 gate（不阻塞开工，阻塞交付承诺）：
 
 - **100k/500k p95 实测**：Postgres + pgvector 的检索性能未实测，是 Postgres/Neo4j 最终选型的实施期 gate（#15 已收口为默认 Postgres）。
-- **真实模型 tool-calling**：ADR-0003 的遗留口子；由 Slice 1 的真实模型 smoke 关闭。
+- **真实模型 tool-calling**：ADR-0003 的遗留口子；由 Slice 1 的真实模型 smoke（#43）关闭。gate 的流程与证据格式已定为 [`real-model-smoke.md`](real-model-smoke.md)；关闭以一次真实 endpoint 的 gate 运行为证据。
 - **Semantica 0.7.x API pin**：prototype 的 import 未对照 pinned wheel 验证；Slice 1 验收项。
 - **Helm 认证**：v0 只认证 Compose；首个强制 K8s 的客户需额外 spike。
 
