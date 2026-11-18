@@ -7,7 +7,7 @@
 // requests the stub saw is what makes "it covers those five" a fact rather than a
 // comment: a script that quietly stopped calling an endpoint would still exit 0.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -65,6 +65,8 @@ interface Stub {
 interface RouteReply {
   status: number;
   body: unknown;
+  /** Set for a raw body (an SSE stream); the default is a JSON answer. */
+  contentType?: string;
 }
 
 type Handler = (request: Captured) => RouteReply;
@@ -89,6 +91,11 @@ async function startStub(routes: Record<string, Handler>, fallback?: RouteReply)
         return method === captured.method && captured.path.startsWith(prefix);
       });
       const answer = match === undefined ? (fallback ?? { status: 404, body: { error: { code: 'not_found' } } }) : match[1](captured);
+      if (answer.contentType !== undefined) {
+        reply.writeHead(answer.status, { 'content-type': answer.contentType });
+        reply.end(String(answer.body));
+        return;
+      }
       reply.writeHead(answer.status, { 'content-type': 'application/json' });
       reply.end(JSON.stringify(answer.body));
     });
@@ -174,6 +181,30 @@ const without = (record: Record<string, unknown>, key: string): Record<string, u
   return rest;
 };
 
+/** One SSE frame, as `encodeEvent` writes it (§7.5). */
+const sseFrame = (seq: number, type: string, payload: Record<string, unknown> = {}): string =>
+  `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify({
+    run_id: RUN_ID,
+    trace_id: TRACE_ID,
+    seq,
+    type,
+    timestamp: '2026-11-15T09:00:04.000Z',
+    payload,
+  })}\n\n`;
+
+/** The Run stream a smoke in evidence mode reads: a frame per event, in order. */
+const streamReply = (events: Array<{ type: string; payload?: Record<string, unknown> }>): RouteReply => ({
+  status: 200,
+  contentType: 'text/event-stream; charset=utf-8',
+  body: events.map((event, index) => sseFrame(index + 1, event.type, event.payload)).join(''),
+});
+
+const STREAM = `GET /v1/runs/${RUN_ID}/stream`;
+
+/** The Run a succeeded smoke made, as its stream reports it. */
+const runStream = (): RouteReply =>
+  streamReply([{ type: 'run.started' }, { type: 'text.done' }, { type: 'run.finished', payload: { status: 'succeeded' } }]);
+
 /** The deployed bundle, as the smoke sees it. */
 function healthyRoutes(overrides: Record<string, Handler> = {}): Record<string, Handler> {
   return {
@@ -184,6 +215,9 @@ function healthyRoutes(overrides: Record<string, Handler> = {}): Record<string, 
       status: 201,
       body: { run_id: RUN_ID, trace_id: TRACE_ID, status: 'queued', stream_url: `/v1/runs/${RUN_ID}/stream` },
     }),
+    // The stream key comes before the poll prefix: a stream path starts with the
+    // same `/v1/runs/` a status read does.
+    [STREAM]: runStream,
     'GET /v1/runs/': () => runStatus(),
     'GET /v1/provenance/': () => provenance(),
     ...overrides,
@@ -618,6 +652,9 @@ describe('--evidence: the record a real-model gate keeps (#43)', () => {
         fallback_used: false,
         prompt_version: DECISION.prompt_version,
         output_digest: DECISION.output_digest,
+        // The deterministic endpoint in these stubs answers without calling a Tool;
+        // the record says so rather than pretending a Tool was chosen.
+        tool_calls: [],
         warnings: [],
       });
       expect(evidence['steps']).toEqual([
@@ -632,6 +669,8 @@ describe('--evidence: the record a real-model gate keeps (#43)', () => {
       // A credential is a secret, not evidence: neither token may reach the file.
       expect(text).not.toContain(TOKEN);
       expect(text).not.toContain(AUDIT_TOKEN);
+      // The gate watched the Run stream, which is where a model's Tool choices appear.
+      expect(runtime.requests.some((request) => request.path === `/v1/runs/${RUN_ID}/stream`)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
       await runtime.close();
@@ -662,11 +701,60 @@ describe('--evidence: the record a real-model gate keeps (#43)', () => {
     }
   });
 
+  it('records the Tools the model selected, in the order the Run streamed them', async () => {
+    const runtime = await startStub(
+      healthyRoutes({
+        [STREAM]: () =>
+          streamReply([
+            { type: 'run.started' },
+            { type: 'tool.call', payload: { tool: 'claims-lookup', input_digest: `sha256:${'1'.repeat(64)}` } },
+            { type: 'tool.result', payload: { tool: 'claims-lookup', output_digest: `sha256:${'2'.repeat(64)}` } },
+            { type: 'tool.call', payload: { tool: 'retrieve-context', input_digest: `sha256:${'3'.repeat(64)}` } },
+            { type: 'tool.result', payload: { tool: 'retrieve-context', output_digest: `sha256:${'4'.repeat(64)}` } },
+            { type: 'text.done' },
+            { type: 'run.finished', payload: { status: 'succeeded' } },
+          ]),
+      }),
+    );
+    const contextService = await startStub(healthyRoutes());
+    const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
+    try {
+      const evidencePath = join(dir, 'evidence.json');
+      const result = await runScript(withEvidence(runtime, contextService, evidencePath));
+
+      expect(result.code, result.err).toBe(0);
+      const evidence = JSON.parse(readFileSync(evidencePath, 'utf8')) as Record<string, unknown>;
+      // The ADR-0003 gap is Tool *selection*, so the record keeps what the model
+      // chose — without requiring that it choose anything.
+      expect(evidence['tool_calls']).toEqual(['claims-lookup', 'retrieve-context']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await runtime.close();
+      await contextService.close();
+    }
+  });
+
   it('refuses an invocation that would keep a half record, before it starts anything', async () => {
     const runtime = await startStub(healthyRoutes());
     const dir = mkdtempSync(join(tmpdir(), 'fde-smoke-evidence-'));
     try {
       const evidencePath = join(dir, 'evidence.json');
+      // A record is a Release artifact: an existing file is the previous gate's, and
+      // overwriting it would silently replace evidence with a different Run's.
+      writeFileSync(evidencePath, '{"kind":"real-model-smoke","ok":true}\n');
+      const existing = await runScript([
+        '--base-url',
+        runtime.url,
+        '--evidence',
+        evidencePath,
+        '--model-endpoint',
+        MODEL_ENDPOINT,
+      ]);
+      expect(existing.code).toBe(2);
+      expect(existing.err).toContain('does not exist yet');
+      expect(readFileSync(evidencePath, 'utf8')).toBe('{"kind":"real-model-smoke","ok":true}\n');
+      rmSync(evidencePath);
+
       for (const [args, reason] of [
         // The ids come from `run` and `provenance`; without both there is nothing to record.
         [['--evidence', evidencePath, '--model-endpoint', MODEL_ENDPOINT, '--steps', 'healthz,readyz,runtime-info'], 'full smoke'],

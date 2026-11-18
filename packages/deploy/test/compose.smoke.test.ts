@@ -778,6 +778,9 @@ describe('a bundle comes up green on one machine', () => {
       model: { provider: 'azure-openai', model: 'gpt-5.1', version: '2026-10-01' },
       fallback_used: false,
       contract_version: '1.4.0',
+      // The deterministic endpoint answers without calling a Tool; the record says
+      // what happened rather than requiring a Tool call (a real model may or may not).
+      tool_calls: [],
     });
     expect(evidence['run_id']).toMatch(/^run_[0-9A-HJKMNP-TV-Z]{26}$/);
     expect(evidence['decision_id']).toMatch(/^dec_[0-9A-HJKMNP-TV-Z]{26}$/);

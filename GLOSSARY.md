@@ -150,6 +150,10 @@ _Avoid_: Judge, Metric
 发布前必须满足的评测条件；`blocking` 逐 case 零容忍，`threshold` 按指标阈值判断，`no_regression` 对基线比较，`monitor` 只观察不阻塞。
 _Avoid_: Check, Threshold
 
+**Real-model smoke**:
+用 Environment 配置的真实 Model Profile endpoint 手动跑一次 `document-triage` Run，并把 endpoint、model version、`run_id`、`decision_id` 与模型实际选择的 Tool 落成证据的预发 gate；CI 用确定性 endpoint 彩排同一机制，不调 vendor（`docs/real-model-smoke.md`）。
+_Avoid_: Live eval, Vendor test, Benchmark
+
 **Acceptance Report**:
 汇总 Evaluation、SLO 观察窗和未结 Waiver 的技术验收记录，本身是一条 Decision；客户签核流程不在其内。
 _Avoid_: Certificate, Sign-off

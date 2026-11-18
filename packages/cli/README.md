@@ -456,13 +456,15 @@ gate (#43, [`docs/real-model-smoke.md`](../../docs/real-model-smoke.md)): the sa
 steps against a deployment's real Model Profile endpoint, plus the JSON record a
 Release keeps — `endpoint`, `model` (provider, model and the immutable version read
 back from the Run's `phase=run` Decision), `run_id`, `decision_id`, `trace_id`, the
-contract version, the prompt version and answer digest, and the steps that held.
-Evidence requires the full selection and an http(s) endpoint; it is written only after
-every step passed, and no credential reaches it (a `user:password@` in the endpoint is
-stripped). A Decision that names no model, falls back, or will not say whether it fell
-back fails the gate instead of producing a record. CI runs exactly this against the
-deterministic endpoint, so the mechanism is exercised on every `pnpm test:compose`;
-only the real-endpoint execution is manual.
+contract version, the prompt version and answer digest, the Tools the model selected
+(read from the Run's SSE stream), and the steps that held. Evidence requires the full
+selection, an http(s) endpoint and a path that does not exist yet (a record is kept,
+not overwritten); it is written only after every step passed, and no credential
+reaches it (a `user:password@` in the endpoint is stripped). A Decision that names no
+model, falls back, or will not say whether it fell back fails the gate instead of
+producing a record. CI runs exactly this against the deterministic endpoint, so the
+mechanism is exercised on every `pnpm test:compose`; only the real-endpoint execution
+is manual.
 
 The script carries no address, no token and no key: endpoints and the credentials
 arrive by flag or environment, so one artifact is deployable to every customer and
