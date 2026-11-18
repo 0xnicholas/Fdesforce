@@ -117,14 +117,39 @@ export const SIGNING_KEY_SECRET = { store: 'customer', key: 'fde/execution-conte
 export const SIGNING_KEY_MOUNT_PATH = '/run/secrets/execution-context-signing-key';
 
 /**
- * Identity settings that must reach the app by injection, never through
- * `Environment.values`: `runtime/topology.ts` refuses a build that puts one there.
+ * The environment variables that carry the model endpoint and its secret (§9.3,
+ * `docs/runtime-adapter.md` §7.2). The Model Profile pins *what* the model is; the
+ * deployment says *where* it is. Named here for the same reason `IDENTITY_ENV` is:
+ * the emitted `runtime/config.ts` reads them and the deployment has to inject them,
+ * so one wrong name is a Run that cannot reach a model.
+ *
+ * They are a deployment value, not a build input: an address baked into a signed
+ * artifact is a bundle that cannot move between Environments, and a key baked into
+ * one is a secret in a build artifact. A CI deployment injects a deterministic
+ * endpoint with the same names a customer deployment injects the real one (#42),
+ * which is why the Run smoke can prove the whole path without a vendor.
+ */
+export const MODEL_ENV = {
+  /** OpenAI-compatible base URL the pinned provider answers at. */
+  baseUrl: 'FDE_MODEL_BASE_URL',
+  /** The secret that opens it, injected from the customer secret store. */
+  apiKey: 'FDE_MODEL_API_KEY',
+} as const;
+
+/**
+ * Settings that must reach the app by injection, never through `Environment.values`:
+ * `runtime/topology.ts` refuses a build that puts one there.
  *
  * The reason is §5.4 and the reason for §5.4: an `Environment.values` entry is
- * rendered into the topology artifact, which is signed and shipped — so a private
- * key there would be a key in the Bundle, and a subject list there would be deploy
- * data in a build artifact. It is also the setting `FDE_DEPLOYMENT_ID`, which the
- * renderer derives from the deployment rather than an author choosing one.
+ * rendered into the topology artifact, which is signed and shipped — so a private key
+ * there would be a key in the Bundle, a subject list would be deploy data in a build
+ * artifact, and a model secret would be a credential in one. `FDE_DEPLOYMENT_ID` is
+ * in the list for a different reason: the renderer derives it from the deployment,
+ * rather than an author choosing one.
+ *
+ * `MODEL_ENV.baseUrl` is deliberately *not* here. Where a model answers is an
+ * Environment-level address, not a secret, and `Environment.values` is where an
+ * address belongs; the secret beside it is not.
  */
 export const INJECTED_AT_DEPLOY: ReadonlyArray<string> = [
   IDENTITY_ENV.deploymentId,
@@ -132,6 +157,7 @@ export const INJECTED_AT_DEPLOY: ReadonlyArray<string> = [
   IDENTITY_ENV.configJson,
   IDENTITY_ENV.signingKeyPem,
   IDENTITY_ENV.signingKeyFile,
+  MODEL_ENV.apiKey,
 ];
 
 /**

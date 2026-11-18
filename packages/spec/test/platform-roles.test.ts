@@ -118,6 +118,7 @@ describe('scopes for a role set', () => {
       'approval:decide',
       'approval:read',
       'context:retrieve',
+      'decision:write',
       'run:cancel',
       'run:create',
       'run:read',
@@ -131,6 +132,7 @@ describe('scopes for a role set', () => {
   it('ignores the business roles in a mixed set and repeats of a platform role', () => {
     expect(scopesForRoles(['claims-adjuster', 'end_user', 'end_user'])).toEqual([
       'context:retrieve',
+      'decision:write',
       'run:cancel',
       'run:create',
       'run:read',

@@ -9,9 +9,11 @@ Landed by ticket: the app skeleton and grammar gate
 ([#27](https://github.com/0xnicholas/Fdesforce/issues/27)), the Run API, SSE
 transport, state store and the three remaining port methods
 ([#28](https://github.com/0xnicholas/Fdesforce/issues/28)), the identity chain
-([#29](https://github.com/0xnicholas/Fdesforce/issues/29)), and the startup
+([#29](https://github.com/0xnicholas/Fdesforce/issues/29)), the startup
 handshake with `/readyz` and `/v1/runtime-info`
-([#30](https://github.com/0xnicholas/Fdesforce/issues/30)).
+([#30](https://github.com/0xnicholas/Fdesforce/issues/30)), and the end-to-end
+read-only Run: the model endpoint, the answer's citations and the `phase=run`
+Decision ([#42](https://github.com/0xnicholas/Fdesforce/issues/42)).
 
 ```text
 src/
@@ -52,9 +54,11 @@ mastra-app/
   src/runtime/run-registry.ts      the Run lifecycle: transitions, cancel, deadline, heartbeats
   src/runtime/router.ts            the HTTP surface: routes, SSE responses, error envelopes
   src/runtime/run-service.ts       capability → workflow, RequestContext, abort propagation
+  src/runtime/model.ts             the Model Profile's identity plus the deployment's endpoint
+  src/runtime/evidence.ts          the Run's evidence and the `phase=run` Decision
   src/runtime/context-client.ts    the single seam to context-service, with the retry policy
   src/runtime/config.ts            deployment + identity settings from environment variables
-  src/runtime/execution-context.ts the per-call token, trace, deadline and event sink
+  src/runtime/execution-context.ts the per-call token, the minter for the next call, trace, deadline, event sink
   src/runtime/roles.ts             the platform role vocabulary and the scope matrix, baked
   src/runtime/identity.ts          the mounted identity source, the issuer key and the ES256 issuer
   src/runtime/runtime-info.ts      the startup handshake: build identity, peer checks, the aggregate
@@ -79,6 +83,7 @@ Paths are bundle-root-relative and sorted; every file carries an explicit mode;
 | `@mastra/core` and any other app dependency | `RuntimeProfile.spec.packages` — the Profile describes the generated app, so its package set *is* the app's dependency set |
 | Node | `solution.lock.runtime.node` |
 | provider / model / model version / params | the pinned `ModelProfile` document |
+| where the model is called, and its secret | the deployment: `FDE_MODEL_BASE_URL` / `FDE_MODEL_API_KEY` (`runtime/config.ts`) |
 | state store schema | `RuntimeProfile.spec.capabilities.stateStore.schemaVersion` |
 | contract version | `solution.lock.runtime.contractVersion` (`FDE_CONTRACT_VERSION` build arg) |
 
@@ -157,22 +162,27 @@ the same transaction that writes the event. Every event carries `run_id`,
 `trace_id`, `timestamp` and a `payload`. Only the nine event types this slice
 produces are accepted by `runtime/sse.ts`; `approval.*` is defined by the contract
 and refused by the emitter until HITL lands. A heartbeat runs every 10s (the
-contract ceiling is 15s), only while a client is attached. The Agent step calls
-`Agent.generate()`, so the answer arrives in `run.finished`: this slice emits
-`run.started`, `tool.call`/`tool.result`, the terminal events and `heartbeat`, but
-not `text.delta`/`text.done`. Token streaming is inside the allowed envelope and
-needs the Agent `stream()` + Mastra `writer` mapping, which is an additive
-follow-up rather than a change to the contract. `Last-Event-ID` replays
-from the persisted log; a Run that already finished ends its stream immediately
-after the replay instead of leaving a client attached to a Run that will never
-speak again. A client that disconnects cancels its Run (§7.5 default) unless the
-Run had already finished.
+contract ceiling is 15s), only while a client is attached. A read-only Run streams
+`run.started` → `text.delta`/`text.done` (the Agent's answer) → `run.finished`, which
+carries the output and the Decision ids; a Tool step adds `tool.call`/`tool.result`.
+The Agent step calls `Agent.generate()`, so `text.delta` carries the whole answer in
+one frame rather than tokens: with `structuredOutput` the text *is* the JSON the
+schema asked for, and emitting it in pieces would be a streaming claim this slice
+does not make. Token streaming is inside the allowed envelope and needs the Agent
+`stream()` + Mastra `writer` mapping, an additive follow-up rather than a contract
+change. `Last-Event-ID` replays from the persisted log; a Run that already finished
+ends its stream immediately after the replay instead of leaving a client attached to
+a Run that will never speak again. A client that disconnects cancels its Run (§7.5
+default) unless the Run had already finished.
 
 **Cancel.** `202`, then the run-scoped `AbortController` aborts. That signal is
 handed to the workflow executor, which calls `Run.cancel()`, and to every Tool
 through the Mastra request context, where the context client passes it to `fetch`
-and checks it before every retry. A cancelled Run writes `run.cancelled` and keeps
-the evidence already recorded.
+and checks it before every retry — so an in-flight retrieval or model call is
+abandoned rather than left to finish. A cancelled Run publishes `run.cancelled`,
+still writes its `phase=run` Decision (`status=cancelled`), and keeps every Decision
+it had already written (C12). The Decision write itself is deliberately *outside*
+the abort: audit evidence is the one thing a cancellation must not take with it.
 
 **Deadline.** Five minutes by default (`FDE_RUN_DEADLINE_MS`). The same abort path
 fails the Run with `504 timeout`, which is retryable by the client application.
@@ -203,9 +213,15 @@ and the token agree), `roles` = platform ∪ business, `scopes` = the union the
 platform roles grant, `iat`/`exp`, `jti` (a ULID, so two tokens for one Run never
 match) and `kid`.
 
-`exp - iat` is five minutes, and never past the Run's deadline: the token is
-minted for one Run before the workflow starts, and a token that outlived its Run
-would be a replayable credential for a Run that is over.
+`exp - iat` is five minutes, and never past the Run's deadline: a token that
+outlived its Run would be a replayable credential for a Run that is over.
+
+**One token, one call.** `jti` is a replay guard (§5.1): context-service refuses a
+second request that presents a token it has already seen. A Run makes more than one
+call — the recipe, then its summary Decision — so the Run service puts a *minter* in
+the request context beside the first token, and the context client calls it for every
+attempt. That also fixes the retry path: a retried write presents a fresh token and
+the same `Idempotency-Key`, which is what makes it admissible *and* the same write.
 
 **`kid` is derived, not configured.** It is the RFC 7638 JWK thumbprint of the
 public key, so context-service computes the same id from the public key it is
@@ -414,6 +430,61 @@ One class, one bundle-internal address, one retry policy (`docs/runtime-contract
 `test/context-client.test.ts` executes the emitted client against a recording
 transport, so each rule is asserted on the requests that were actually made.
 
+## The read-only Run (#42)
+
+`docs/runtime-contract.md` §11.1 in one process: `POST /v1/runs` → the context step
+retrieves → the agent step generates → the Run terminates with a `phase=run`
+Decision. Four pieces make that sequence real rather than diagrammed.
+
+**Where the model is.** The Model Profile pins *what* the model is — provider,
+immutable model version, params — and the deployment says *where* it is
+(`runtime/model.ts`, `docs/runtime-adapter.md` §7.2):
+
+| `FDE_MODEL_BASE_URL` | The Agent calls | The audit trail says |
+| --- | --- | --- |
+| unset | the Profile's `provider/model`, resolved by the provider | the Profile's model |
+| an OpenAI-compatible base URL | that endpoint, in the OpenAI wire format | the Profile's model |
+
+That split is what lets CI run the whole Run against a deterministic mock
+(`pnpm test:compose`) without changing the model the Decision names, and it is the
+same seam a customer uses to point a deployment at their own endpoint. The secret
+arrives as `FDE_MODEL_API_KEY`; an endpoint with no secret sends the empty key it was
+given rather than inventing one.
+
+**The answer carries citations.** The Agent's structured output is the Spec's answer
+schema (`triage.output.json`), and the prompt template asks for `citedSources`. The
+Run resolves those values against the snapshot it retrieved (`runtime/evidence.ts`):
+a `source_ref@version` string, an entity id or an object resolves to the one item it
+names; a value the Run did *not* retrieve, or one two snapshots both contain, is
+dropped instead of guessed at (§4.2). The Run's `output` is the answer plus a
+`citations[]` of `{entity_id, version, source_ref, retrieval_id}` — so a client can
+show what the answer rests on, in the retrieved item's own terms.
+
+**The Decision.** Every terminating Run writes one `phase=run` Decision: succeeded,
+failed or cancelled (§8). It carries the retrieval snapshots it used, a
+`graph_entity` entry per cited item, the answer as a `run_artifact` with its digest,
+`input_digest`, the model and the *prompt version* — the Agent id plus the lock
+digest of the prompt file, so "which instruction text produced this" is answerable
+years later — and the strictest `classification` over what it retrieved (§7,
+unclassified counts as `restricted`). It carries no `invocation_id`, no `action` and
+no `parent_decision_id`: a run Decision is a summary, not an action (§6.2).
+
+The write is idempotent by `decision_id` (§4.2) and is made with a *fresh*
+ExecutionContext per call, because `jti` is single use. It also ignores the Run's
+abort signal and deadline: a cancelled Run, or one that ran out of time, is exactly
+the Run an auditor needs a record of.
+
+**What happens when the audit write fails.** §7.3: a read-only Run may answer, but
+must not claim it was audited. The answer comes back with `audit_incomplete: true`
+and the Run records no Decision id — an honest gap instead of a silent one.
+
+`test/run-e2e.test.ts` drives the whole sequence through the generated app as a
+process, with a stub context-service and a deterministic model: the retrieval's
+trace, the Decision's payload (including its evidence and its actor), the stream's
+envelope, a cancellation that aborts a model call in flight, and the
+`audit_incomplete` path. `pnpm test:compose` then does the same against a real
+bundle: real context-service, real frozen package, deterministic model endpoint.
+
 ## The contract copy
 
 A generated bundle cannot import `@fde/contracts-client` — it is a private
@@ -546,9 +617,10 @@ is recorded here so an FDE engineer reading the tree knows where it went.
 | Spec construct / contract behaviour | Where it lands |
 | --- | --- |
 | real OIDC: JWKS/introspection, JIT provisioning, claim mapping | Slice 2.4 replaces the *source* of the role mapping (`loadIdentity`) and nothing else; the ES256 chain behind it is #29 and does not move |
-| per-call token reissuance, `on_behalf_of`, approval-proxy tokens | the whole Run shares the ExecutionContext minted for it, with `exp` capped at the Run deadline; `on_behalf_of` stays unimplemented because v0 does not let a service impersonate a user (§5.1) |
-| capability `audit.runOutcomeDecision`, the run-level Decision write | `ContextClient.recordDecision` carries the write path and its retry semantics; the call lands with audit (#37/#42) |
-| `text.delta` / `text.done` (token streaming) | the envelope already allows them; emitting them needs the Agent `stream()` path and the Mastra `writer` mapping, an additive follow-up after this slice |
+| `on_behalf_of`, approval-proxy tokens | `on_behalf_of` stays unimplemented because v0 does not let a service impersonate a user (§5.1); approval routes are Slice 2 |
+| capability `audit.runOutcomeDecision: omitted`, the C30 matrix | every terminating Run writes its Decision (`required` is the default and the only mode this slice implements); `omitted` is a build-time validation and lands with C30 |
+| token-level streaming of `text.delta` | the answer is one `text.delta` frame (§7.5); per-token deltas need the Agent `stream()` path and the Mastra `writer` mapping |
+| `policy_evaluations`, `retention_class`, `bundle_digest` on the run Decision | the fields this slice can source honestly are filled (evidence, digests, model, prompt, classification); `policy_evaluations` needs the Policy engine and the Slice 2 decision-binding work |
 | `approval.*` events, approval proxy routes | Slice 2 HITL (C16–C25): the approval resource is served by context-service (#40), but a workflow that suspends on it — and the app route that proxies to it — is not generated in this slice |
 | `workflow.durable` resume, reconciler | C26–C32/A6 |
 | capability `budget` (tool calls / steps per Run) | #29 |
@@ -562,8 +634,11 @@ is recorded here so an FDE engineer reading the tree knows where it went.
 | `test/grammar.test.ts` | the gate, one refused construct at a time |
 | `test/app.test.ts` | the generated tree: paths, modes, pins, agent/workflow/tools content |
 | `test/run-api-runtime.test.ts` | the emitted ids, canonical digest, wire validation, error envelope and SSE envelope, executed |
-| `test/state-store.test.ts` | the emitted state store on a real database file: migration, restart, event log, idempotency |
-| `test/context-client.test.ts` | the emitted client against a recording transport: the whole §7.1 retry policy |
+| `test/state-store.test.ts` | the emitted state store on a real database file: migration, restart, event log, idempotency, the Decision ids a Run wrote |
+| `test/context-client.test.ts` | the emitted client against a recording transport: the whole §7.1 retry policy, and one token per attempt |
+| `test/model.test.ts` | the emitted model resolution: the Profile's identity with and without a deployment endpoint |
+| `test/evidence.test.ts` | the emitted evidence module: citation resolution, retrieval evidence, the strictest classification, and the `phase=run` payload |
+| `test/run-e2e.test.ts` | a real Run through the generated app as a process, with a stub context-service and a deterministic model endpoint |
 | `test/runtime-info.test.ts` | the emitted handshake: the document against `runtime-info.schema.json`, the aggregate, and every build-side and peer-side refusal, driven through `handshake()` with a stub peer |
 | `test/run-api-http.test.ts` | the emitted router over a socket: create/replay/conflict, cancel, SSE, error envelopes, readiness, the aggregate, the fail-closed Run gate, and the A2/A5 smoke |
 | `test/boot.test.ts` | the generated entrypoint as a process: migrate, boot, liveness and readiness, the aggregate, a Run reaching context-service with a minted token, refusing to start without a key or identity source, refusing an unmigrated store, refusing to serve a mismatched or unreachable context-service, and the A2/A5 smoke against the real bundle |

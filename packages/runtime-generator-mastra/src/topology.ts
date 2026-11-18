@@ -52,7 +52,7 @@ function appEnvironment(input: RuntimeGenerateInput): Array<{ name: string; valu
     }
     if (INJECTED_AT_DEPLOY.includes(name)) {
       throw new Error(
-        `Environment ${input.environment.name} declares ${name} in values, but the identity settings are injected at deploy time (§5.4), not rendered into the topology: FDE_SIGNING_KEY/FDE_IDENTITY_CONFIG_JSON would write the key or the subjects into a signed artifact`,
+        `Environment ${input.environment.name} declares ${name} in values, but it is injected at deploy time (§5.4), not rendered into the topology: FDE_SIGNING_KEY/FDE_IDENTITY_CONFIG_JSON/FDE_MODEL_API_KEY would write a key, a subject list or a model secret into a signed artifact`,
       );
     }
   }

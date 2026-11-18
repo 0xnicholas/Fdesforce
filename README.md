@@ -109,5 +109,10 @@ bundle carries its frozen Context Package at the directory the topology's
 source at deploy time, the generated image owns its state directory, and
 `@fde/deploy` boots the whole chain from the rendered Compose file — proving the
 startup order, the degraded-then-ready transition and the `runtime-info` handshake
-against a real bundle. What remains is the end-to-end Run with a deterministic model
-endpoint: #42–#43.
+against a real bundle, and then the end-to-end read-only Run (#42): `POST /v1/runs`
+under an `Idempotency-Key`, the SSE stream to its terminal event, an answer that
+cites the retrieval items it used, a `phase=run` Decision readable through
+`/v1/provenance/{decision_id}` without a backend-internal id, and a cancellation
+whose Decision still lands. The model is a deterministic OpenAI-compatible endpoint
+in CI, addressed through the same `FDE_MODEL_BASE_URL`/`FDE_MODEL_API_KEY` a customer
+deployment uses for its own. What remains is the real-model smoke: #43.

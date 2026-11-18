@@ -437,7 +437,10 @@ order they were named in, and a selection that cannot work (`provenance` without
 `ExecutionContext` that reads the audit trail and falls back to `--token` when a
 deployment accepts one for both. They are separate because they are: the Run API
 carries a customer credential, `GET /v1/provenance` an `ExecutionContext` with
-`provenance:read` (`docs/runtime-contract.md` §5.1).
+`provenance:read` (`docs/runtime-contract.md` §5.1). That token is a credential for
+the trace it names — context-service refuses a `traceparent` that disagrees with it
+(§6.1) — so the provenance step repeats the `trace_id` the token carries instead of
+inventing one; a token the script cannot read gets a fresh trace.
 
 | Step | Asserts |
 | --- | --- |
@@ -453,13 +456,14 @@ the same file is a pure function of the Spec (its default capability). The
 provenance step needs a URL it can reach — run it from the bundle network, or pass
 the address the operator reached context-service on.
 
-The first three steps are what #41 runs against a real deployment: `@fde/deploy`
-boots the built bundle in the order `deploy/compose.yaml` states (migrate →
-context-service → ingest → runtime-migrate → mastra-app) and executes
-`deploy/smoke.mjs --steps healthz,readyz,runtime-info`. The Run and provenance steps
-need a model endpoint and turn green with #42; a full smoke against a Slice-1 bundle
-still stops at `run` with "no Decision was written", deliberately — a deployment that
-cannot account for its Run is not a passing deployment.
+All five steps run against a real deployment: `@fde/deploy` boots the built bundle
+in the order `deploy/compose.yaml` states (migrate → context-service → ingest →
+runtime-migrate → mastra-app) and executes `deploy/smoke.mjs` against it, with the
+deployment's model endpoint supplied the way a customer supplies one
+(`FDE_MODEL_BASE_URL` / `FDE_MODEL_API_KEY`). `pnpm test:compose` is that run. A
+deployment that cannot account for its Run still fails at `run` with "no Decision
+was written" — deliberately, because a deployment that answers but cannot say why
+is not a passing deployment.
 
 ## Why `validate` and `lock --check` are separate
 

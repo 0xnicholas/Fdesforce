@@ -251,7 +251,7 @@ describe('roles are the platform ∪ business union, scopes are the platform hal
 
     expect(claims.roles).toEqual(['claims-adjuster', 'claims-supervisor', 'end_user']);
     expect(claims.scopes).toEqual(scopesForRoles(['end_user']));
-    expect(claims.scopes).toEqual(['context:retrieve', 'run:cancel', 'run:create', 'run:read']);
+    expect(claims.scopes).toEqual(['context:retrieve', 'decision:write', 'run:cancel', 'run:create', 'run:read']);
   });
 
   it('grants nothing to a subject that holds only business roles', () => {
@@ -269,7 +269,15 @@ describe('roles are the platform ∪ business union, scopes are the platform hal
       spec['subjects'][0].platformRoles = ['end_user', 'approver'];
     });
 
-    expect(claims.scopes).toEqual(['approval:decide', 'approval:read', 'context:retrieve', 'run:cancel', 'run:create', 'run:read']);
+    expect(claims.scopes).toEqual([
+      'approval:decide',
+      'approval:read',
+      'context:retrieve',
+      'decision:write',
+      'run:cancel',
+      'run:create',
+      'run:read',
+    ]);
   });
 
   it('honours scopes a credential narrowed', () => {

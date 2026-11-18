@@ -112,12 +112,14 @@ export function rolesModule(generatorVersion: string): GeneratedFile {
 
 /**
  * `runtime/identity.ts` — load the mounted identity source and the issuer key, then
- * sign one ExecutionContext per Run.
+ * sign the ExecutionContext for each call a Run makes.
  *
  * Two seams, deliberately separate: `loadIdentity` is everything a deployment can
  * get wrong (missing mount, wrong curve, unreadable profile, a role the vocabulary
  * does not have), and it fails at startup; `createExecutionContextIssuer` is the
- * per-Run minting, which can only fail if signing does.
+ * minting, which can only fail if signing does. It is called once per call, not once
+ * per Run: `jti` is a replay guard (§5.1), so a token is a credential for exactly one
+ * request.
  */
 export function identityModule(generatorVersion: string): GeneratedFile {
   return file(
@@ -492,10 +494,11 @@ function loadAndIssue(): string[] {
     '}',
     '',
     '/**',
-    ' * The per-Run issuer. One ExecutionContext per Run: `iss` is this deployment, `aud`',
-    ' * is context-service, `roles` is the platform ∪ business union (platform roles',
-    ' * derived the scopes, business roles are data permissions), and the expiry is five',
-    ' * minutes, capped by the Run deadline so the token never outlives the Run it names.',
+    ' * The issuer. One ExecutionContext per call: `iss` is this deployment, `aud` is',
+    ' * context-service, `roles` is the platform ∪ business union (platform roles derived',
+    ' * the scopes, business roles are data permissions), the `jti` is fresh — the service',
+    ' * refuses a spent one — and the expiry is five minutes, capped by the Run deadline so',
+    ' * the token never outlives the Run it names.',
     ' */',
     'export function createExecutionContextIssuer(identity: ResolvedIdentity): ExecutionContextIssuer {',
     '  const subject = resolveSubject(identity.source);',

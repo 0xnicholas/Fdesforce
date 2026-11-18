@@ -13,10 +13,12 @@ import {
   configModule,
   contextClientModule,
   errorsModule,
+  evidenceModule,
   executionContextModule,
   idsModule,
   migrateModule,
   routerModule,
+  modelModule,
   runRegistryModule,
   runServiceModule,
   sseModule,
@@ -71,7 +73,12 @@ const stepOutputSchema = (step: WorkflowStep): string | undefined =>
   step.type === 'approval' ? undefined : step.outputSchema;
 
 interface ModelBinding {
+  /** `provider/model` — the model's identity, which the audit trail records. */
   id: string;
+  provider: string;
+  /** The immutable model version the Profile pins (`spec.modelVersion`). */
+  version: string;
+  model: string;
   settings: Record<string, unknown>;
   reference: string;
 }
@@ -90,6 +97,9 @@ function modelBindings(input: RuntimeGenerateInput): Map<string, ModelBinding> {
     }
     bindings.set(agentId, {
       id: `${profile.spec.provider}/${profile.spec.model}`,
+      provider: profile.spec.provider,
+      model: profile.spec.model,
+      version: profile.spec.modelVersion,
       settings: modelSettings(profile.spec.params),
       reference: `${profile.metadata.name}@${profile.metadata.version}`,
     });
@@ -170,6 +180,8 @@ export function generateAppFiles(input: RuntimeGenerateInput, generatorVersion: 
     indexModule(generatorVersion),
     mastraModule(input, generatorVersion),
     executionContextModule(generatorVersion),
+    evidenceModule(generatorVersion),
+    modelModule(generatorVersion),
     contextClientModule(generatorVersion),
     retrievalModule(generatorVersion),
     idsModule(generatorVersion),
@@ -449,6 +461,7 @@ function agentModule(
       generatedHeader(generatorVersion, `solution.yaml#/spec/agents/${agentId} + ${agent.instructions}`),
       "import { Agent } from '@mastra/core/agent';",
       '',
+      "import { modelFor } from '../runtime/model.ts';",
       ...tools.map((name) => `import { ${identifier(name)} } from '../tools/${name}.ts';`),
       '',
       '/**',
@@ -461,7 +474,7 @@ function agentModule(
       // The Spec has no display name for an Agent, so the authored id is the only label.
       `  name: '${agentId}',`,
       `  instructions: \`${templateLiteral(instructions.replace(/\n$/, ''))}\`,`,
-      `  model: '${model.id}',`,
+      `  model: modelFor('${model.provider}', '${model.model}'),`,
       ...settings,
       `  tools: { ${tools.map(identifier).join(', ')} },`,
       '});',
@@ -726,6 +739,7 @@ function workflowModule(
           "    // The retrieved context is the agent's only evidence: the prompt carries the",
           '    // snapshot id, the degraded flag and every item, in retrieval order.',
           '    const context = inputData as RetrieveResponse;',
+          '    const run = runContext(requestContext, abortSignal);',
           '    const evidence = context.items',
           '      .map((item) => `${item.entity_id} [${item.source_ref}@${item.version}]: ${item.content}`)',
           "      .join('\\n');",
@@ -740,6 +754,13 @@ function workflowModule(
           '      requestContext,',
           '      abortSignal,',
           '    });',
+          '    // §7.5: the answer is what the client is waiting for, so it reaches the stream',
+          '    // as `text.delta`/`text.done` rather than appearing only in the final status.',
+          '    // Structured output makes `text` the JSON the schema asked for — what the Agent',
+          "    // produced, not a paraphrase of it.",
+          "    const text = typeof result.text === 'string' ? result.text : '';",
+          "    if (text !== '') run.emit?.('text.delta', { text });",
+          "    run.emit?.('text.done', { text });",
           '    return result.object;',
           '  },',
           '});',

@@ -27,6 +27,22 @@ def test_a_case_without_a_runner_names_its_owner() -> None:
             )
         else:
             assert case.owner is None, f"{case.case_id} has a runner and a pending owner"
+            assert case.covered_by is None, f"{case.case_id} has a runner and a claim it is covered elsewhere"
+
+
+def test_a_case_covered_elsewhere_names_the_command_that_runs_it() -> None:
+    """A case this suite cannot own has to say where it *is* asserted — and that place
+    has to be a suite CI runs, not a promise. C11/C12 are Runtime API behaviour, so
+    they live in the bundle smoke (#42)."""
+
+    covered = [case for case in CASES if case.covered_by is not None]
+
+    assert {case.case_id for case in covered} == {"C9", "C11", "C12"}
+    for case in covered:
+        assert case.run is None, f"{case.case_id} has a runner here and a claim it is covered elsewhere"
+        assert "pnpm test:compose" in (case.covered_by or ""), (
+            f"{case.case_id} is covered elsewhere but names no command this repository runs"
+        )
 
 
 def test_implemented_cases_pass_against_the_real_process(service: ServiceProcess) -> None:

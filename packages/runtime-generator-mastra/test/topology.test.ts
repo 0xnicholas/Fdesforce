@@ -163,7 +163,15 @@ describe('the runtime app component', () => {
     // `Environment.values` becomes topology `env`, and the topology is a signed
     // artifact. A signing key or a subject list there is a key or a subject list in
     // the Bundle, which §5.4 forbids — so the build stops instead of shipping it.
-    for (const name of ['FDE_SIGNING_KEY', 'FDE_SIGNING_KEY_FILE', 'FDE_IDENTITY_CONFIG', 'FDE_IDENTITY_CONFIG_JSON']) {
+    for (const name of [
+      'FDE_SIGNING_KEY',
+      'FDE_SIGNING_KEY_FILE',
+      'FDE_IDENTITY_CONFIG',
+      'FDE_IDENTITY_CONFIG_JSON',
+      // A model secret is a credential like any other: the address may be an
+      // Environment value, the key beside it may not.
+      'FDE_MODEL_API_KEY',
+    ]) {
       const input = generateInput();
       input.environment = { ...input.environment, values: { [name]: 'value' } };
 

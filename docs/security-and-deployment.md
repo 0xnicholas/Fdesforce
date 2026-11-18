@@ -134,7 +134,7 @@ sequenceDiagram
 
 | 平台角色 | 代表 scope | 说明 |
 |---|---|---|
-| `end_user` | `run:create`、`run:read`、`run:cancel`、`context:retrieve` | 只能访问自己的 Run/审批；数据可见性由业务角色 + 数据策略决定 |
+| `end_user` | `run:create`、`run:read`、`run:cancel`、`context:retrieve`、`decision:write` | 只能访问自己的 Run/审批；数据可见性由业务角色 + 数据策略决定 |
 | `approver` | `approval:read`、`approval:decide`、`run:read` | 必须命中 Capability 的 `approver_roles`；禁止自审 |
 | `customer_admin` | `identity:manage`、`deployment:approve`、`audit:read`、`retention:manage`、`legal_hold:manage`、`support:grant`、`killswitch:execute` | 不能导出审计；不能修改生成物 |
 | `deployment_operator` | `deployment:execute`、`backup:run`、`restore:run`、`keys:rotate`、`health:read` | 执行部署/备份/恢复/轮换；不读业务数据 |
@@ -144,6 +144,8 @@ sequenceDiagram
 | 工作台 `release:approve` | `release:approve`、`release:sign` | 只存在于工作台，不进客户运行时 |
 
 工作台 `release:approve` 不是客户平台角色，不进入 `ExecutionContext`；它只用于工作台的 Release 批准/签名。
+
+`end_user` 的 `decision:write` 是 Run 自身的那条汇总 Decision（§6.5、`decision-audit-binding.md` §8）：Run 终止时由 `mastra-app` 写入 `phase=run` 记录，actor 必须是发起该 Run 的用户，而不是服务主体——审计要能回答「谁拿到了这个回答」。写权限的边界由 token 本身收窄：ExecutionContext 是 Run 作用域的（`run_id`），context-service 把 body 的 `run_id`/`tenant_id`/`actor` 与 token 绑定，所以这个 scope 只允许「为自己的这个 Run 追加一条 Decision」，不能写别人的、不能跨 tenant、也不能改写已有条目（审计库 append-only）。用服务主体代写会把用户从审计里抹掉，`service` 的 `decision:write` 因此留给平台自身的机器动作（评测、维护），不用于用户 Run。
 
 ### 4.2 业务角色
 

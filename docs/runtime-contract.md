@@ -329,6 +329,8 @@ JWT 的 `trace_id` 必须与请求头 `traceparent` 的 trace-id 一致；不一
 
 `roles` 是平台角色与业务角色的并集：平台角色决定 `scopes`，业务角色只用于数据权限。`fde identity validate` 拒绝未知平台角色、业务角色与平台角色重名、以及业务角色获得平台 scope。客户 IdP access token 不直接进入 `context-service`；`mastra-app` 验签后重新签发。
 
+`jti` 是单次凭证：一个 ExecutionContext 只对一个请求有效，`context-service` 拒绝复用。因此一个 Run 内的每次调用（检索、Connector 操作、`phase=run` Decision 写入）各自签发 token，同一 Run 的多次调用共享 `run_id`/`trace_id` 而不共享 token；重试复用同一 `Idempotency-Key`（同一写操作），换一个新 token（可受理）。
+
 ### 5.2 传播链
 
 ```mermaid

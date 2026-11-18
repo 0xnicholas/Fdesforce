@@ -56,9 +56,11 @@ describe('the file set', () => {
       'mastra-app/src/runtime/config.ts',
       'mastra-app/src/runtime/context-client.ts',
       'mastra-app/src/runtime/errors.ts',
+      'mastra-app/src/runtime/evidence.ts',
       'mastra-app/src/runtime/execution-context.ts',
       'mastra-app/src/runtime/identity.ts',
       'mastra-app/src/runtime/ids.ts',
+      'mastra-app/src/runtime/model.ts',
       'mastra-app/src/runtime/retrieval.ts',
       'mastra-app/src/runtime/roles.ts',
       'mastra-app/src/runtime/router.ts',
@@ -205,7 +207,10 @@ describe('the agent', () => {
     const model = input.modelProfiles?.['standard'];
 
     expect(model?.spec.provider).toBe('azure-openai');
-    expect(agent).toContain(`model: '${model?.spec.provider}/${model?.spec.model}'`);
+    // The identity is the Profile's; where the call goes is the deployment's
+    // (`runtime/model.ts`), which is what lets a CI bundle point at a mock endpoint
+    // without changing the model the Decision names.
+    expect(agent).toContain(`model: modelFor('${model?.spec.provider}', '${model?.spec.model}')`);
     expect(agent).toMatch(/"temperature": 0\.1/);
     expect(agent).toMatch(/"maxOutputTokens": 2000/);
   });

@@ -23,6 +23,7 @@ interface RunRecord {
   started_at: string;
   finished_at?: string;
   output?: Record<string, unknown>;
+  decisions?: string[];
 }
 
 interface StateStore {
@@ -155,6 +156,20 @@ describe('the Run registry table', () => {
     const reopened = new module.StateStore(statePath(tree));
     expect(reopened.getRun(record.run_id)).toEqual(record);
     expect(reopened.getRun('run_00000000000000000000000000')).toBeUndefined();
+    reopened.close();
+  });
+
+  it('keeps the Decision ids a Run wrote, so a client can read them back after the fact', async () => {
+    // `RunStatus.decisions` is a contract field (`run.schema.json`): the audit trail
+    // behind a Run is part of its status, and a client that polled instead of
+    // streaming must still learn it. The row is updated in place, not duplicated.
+    const { module, store } = await open();
+    const record = run({ status: 'succeeded', finished_at: '2026-01-01T00:00:05.000Z', decisions: ['dec_01ARZ3NDEKTSV4RRFFQ69G5FAV'] });
+    store.putRun(record);
+    store.close();
+
+    const reopened = new module.StateStore(statePath(tree));
+    expect(reopened.getRun(record.run_id)?.decisions).toEqual(['dec_01ARZ3NDEKTSV4RRFFQ69G5FAV']);
     reopened.close();
   });
 
@@ -303,6 +318,9 @@ describe('the deployment configuration', () => {
     expect(config.loadConfig({ FDE_RUN_DEADLINE_MS: 'soon' }).runDeadlineMs).toBe(config.DEFAULT_RUN_DEADLINE_MS);
     expect(config.loadConfig({ FDE_RUN_DEADLINE_MS: '-5' }).runDeadlineMs).toBe(config.DEFAULT_RUN_DEADLINE_MS);
     expect(config.loadConfig({ FDE_PORT: '8080' }).port).toBe(8080);
+    // `0` asks the OS for a free port; a local run and the smoke tests depend on it,
+    // and a parser that read it as "malformed" would bind the container port instead.
+    expect(config.loadConfig({ FDE_PORT: '0' }).port).toBe(0);
   });
 
   it('does not let an install change the tenant, because the tenant is the Customer (ADR-0006 §4.5)', async () => {

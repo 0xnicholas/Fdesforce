@@ -2,8 +2,8 @@
 
 `@fde/bundle` renders `deploy/compose.yaml`. This package reads that file back and
 runs the deployment it describes, as processes on one host, so the startup order,
-the readiness semantics and the `runtime-info` handshake can be asserted against a
-real bundle without a container runtime (#41).
+the readiness semantics, the `runtime-info` handshake and a whole read-only Run can
+be asserted against a real bundle without a container runtime (#41, #42).
 
 ```text
 deploy/compose.yaml ──readComposeManifest──→ ComposeDeployment ──planDeployment──→ DeploymentPlan
@@ -69,6 +69,12 @@ test is the executable recipe for all four:
 4. **The platform's context-service image source** — the bundle carries its runtime
    app, and the platform ships the service (`sources`), until the release chain pins
    image digests (#33).
+5. **The model endpoint** — the Model Profile pins *which* model, the deployment says
+   *where* it answers: `FDE_MODEL_BASE_URL` (OpenAI-compatible) and
+   `FDE_MODEL_API_KEY`, injected into `mastra-app` like any other deployment value.
+   CI substitutes a deterministic endpoint (`test/support/mock-model.ts`) through
+   `envOverrides`; a customer deployment supplies its own. Without one the app falls
+   back to the Profile's `provider/model`, resolved by the provider.
 
 ## What it cannot prove
 
@@ -118,18 +124,28 @@ console.log(deployment.url('mastra-app'));
 await deployment.stop();
 ```
 
-`envOverrides` exists for the one thing the manifest cannot state: a container
-resolves its peers through the bundle network, and a host does not. The value is a
-deployment-run address, not a manifest default.
+`envOverrides` exists for the two things the manifest cannot state: a container
+resolves its peers through the bundle network and a host does not, and a model
+endpoint lives on the host's network rather than in a signed artifact. The values are
+deployment-run addresses and secrets, not manifest defaults — the smoke uses them for
+`FDE_CONTEXT_SERVICE_URL`, `FDE_MODEL_BASE_URL` and `FDE_MODEL_API_KEY`.
 
 ## The suite
 
 `test/compose.test.ts` and `test/plan.test.ts` render a manifest with the real
 renderer from the vendored platform fragment, then assert the reader's and planner's
-view of it. `test/compose.smoke.test.ts` is the ticket's acceptance: the reference
+view of it. `test/compose.smoke.test.ts` is the tickets' acceptance: the reference
 bundle is built, provisioned with `fde install keys`, booted in the order the
 manifest states — `migrate → context-service (degraded) → ingest → runtime-migrate →
-mastra-app (handshake)` — and the bundle's own smoke script is run against it.
+mastra-app (handshake)` — and then driven end to end:
+
+- one read-only Run: `POST /v1/runs` → the SSE stream to its terminal event → the
+  answer with the citations it retrieved → the `phase=run` Decision read back through
+  `/v1/provenance/{decision_id}`, with the tenant, actor and trace the Run asserted
+  and no backend-internal id (C11/C12/C14, A5, A8);
+- a cancelled Run: `run.cancelled`, the model call aborted in flight, and the
+  cancelled Run's Decision in the audit store while the completed Run keeps its own;
+- the bundle's own A1/A2/A5/A8 contract scripts and its five-step `deploy/smoke.mjs`.
 
 The smoke is its own suite because it needs a Python interpreter with
 context-service's dependencies and occupies the deployment's fixed ports:

@@ -73,6 +73,12 @@ class Case:
     run: Callable[[CaseContext], tuple[str, ...]] | None
     needs_service: bool = False
     owner: str | None = None
+    #: Where a case the C-suite cannot run is asserted instead, with the command that
+    #: runs it. C11 (SSE envelope) and C12 (cancellation) are Runtime API behaviour, so
+    #: they are asserted against the deployed bundle's Run API, not against this
+    #: service's HTTP surface: a case that claimed coverage without naming a runnable
+    #: command would be a ledger entry nobody executes.
+    covered_by: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1545,10 +1551,31 @@ CASES: tuple[Case, ...] = (
     Case("C6", "Trace propagation", run_c6, needs_service=True),
     Case("C7", "Record-before-act", run_c7, needs_service=True),
     Case("C8", "Approval state machine", run_c8, needs_service=True),
-    Case("C9", "Contract handshake", None, needs_service=True, owner="#41"),
+    Case(
+        "C9",
+        "Contract handshake",
+        None,
+        needs_service=True,
+        owner="#41",
+        covered_by="bundle smoke: pnpm test:compose (startup order + the app's handshake)",
+    ),
     Case("C10", "422 normalization", run_c10, needs_service=True),
-    Case("C11", "SSE event envelope", None, needs_service=True, owner="#42"),
-    Case("C12", "Cancellation", None, needs_service=True, owner="#42"),
+    Case(
+        "C11",
+        "SSE event envelope",
+        None,
+        needs_service=True,
+        owner="#42",
+        covered_by="bundle smoke: pnpm test:compose (A5 over the deployed Run API)",
+    ),
+    Case(
+        "C12",
+        "Cancellation",
+        None,
+        needs_service=True,
+        owner="#42",
+        covered_by="bundle smoke: pnpm test:compose (run.cancelled, Decision retained)",
+    ),
     Case("C13", "Audit append-only", run_c13),
     Case("C14", "Provenance returns Decision", run_c14, needs_service=True),
     Case("C15", "Ready/degraded", run_c15),

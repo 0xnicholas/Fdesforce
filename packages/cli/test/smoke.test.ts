@@ -359,6 +359,35 @@ describe('the bundle smoke script', () => {
     }
   });
 
+  it('repeats the trace its audit credential names, because the service compares them (§6.1)', async () => {
+    const runtime = await startStub(healthyRoutes());
+    const contextService = await startStub(healthyRoutes());
+    // A real ExecutionContext, unreadable without its key but readable as data: the
+    // script is a client, and the claim is what it has to repeat.
+    const traceId = 'f'.repeat(31) + 'a';
+    const payload = Buffer.from(JSON.stringify({ trace_id: traceId }), 'utf8').toString('base64url');
+    try {
+      const result = await runScript([
+        '--base-url',
+        runtime.url,
+        '--context-service-url',
+        contextService.url,
+        '--token',
+        TOKEN,
+        '--audit-token',
+        `header.${payload}.signature`,
+        '--json',
+      ]);
+
+      expect(result.code, result.err).toBe(0);
+      const read = contextService.requests.find((request) => request.path === `/v1/provenance/${DECISION_ID}`);
+      expect(String(read?.headers['traceparent']).split('-')[1]).toBe(traceId);
+    } finally {
+      await runtime.close();
+      await contextService.close();
+    }
+  });
+
   it('presents the audit credential separately when a deployment issues one', async () => {
     const runtime = await startStub(healthyRoutes());
     const contextService = await startStub(healthyRoutes());

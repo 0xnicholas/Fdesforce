@@ -1,16 +1,26 @@
-// Seam: the Bundle — `docker compose up` without a container runtime (#41).
+// Seam: the Bundle — `docker compose up` without a container runtime (#41, #42).
 //
-// The ticket's claim is "a fresh machine comes up green in one go". This test builds
-// the reference bundle with `fde build`, provisions it the way `fde install` does
-// (issuer keys, a deployment identity, the frozen package on its bind mount), and
-// then runs the deployment chain in the order the rendered Compose file states:
+// The claim is "a fresh machine comes up green in one go, and answers a Run". This
+// test builds the reference bundle with `fde build`, provisions it the way `fde
+// install` does (issuer keys, a deployment identity, the frozen package on its bind
+// mount), and then runs the deployment chain in the order the rendered Compose file
+// states:
 //
 //   migrate (exit 0) → context-service ready, but degraded → ingest (exit 0) →
 //   runtime-migrate (exit 0) → mastra-app ready (handshake passed)
 //
-// and finally runs the bundle's own `deploy/smoke.mjs` against what came up. Every
-// command, environment value, mount and startup edge comes from `deploy/compose.yaml`
-// — nothing here re-types the deployment, so a bundle that composes wrong fails here.
+// and finally drives the read-only Run against what came up: `POST /v1/runs` under an
+// `Idempotency-Key`, the SSE stream to its terminal event, the answer with the
+// citations it retrieved, the `phase=run` Decision readable through
+// `/v1/provenance/{decision_id}`, and a cancellation whose Decision still lands. The
+// model is a deterministic OpenAI-compatible endpoint (#42, ADR-0003), addressed the
+// way a customer addresses a real one: `FDE_MODEL_BASE_URL` + `FDE_MODEL_API_KEY`.
+//
+// Every command, environment value, mount and startup edge comes from
+// `deploy/compose.yaml` — nothing here re-types the deployment, so a bundle that
+// composes wrong fails here. The two things a *host* supplies rather than the bundle
+// (the local address of a bundle-internal service, and the model endpoint) arrive by
+// `envOverrides`, which is the deployment runner's documented seam for exactly that.
 //
 // It is excluded from `pnpm test` (see `vitest.config.ts`) because it needs a Python
 // interpreter with context-service's dependencies; `pnpm test:compose` runs it, and
@@ -28,6 +38,7 @@ import { parse as parseYaml } from 'yaml';
 
 import { startDeployment, type RunningDeployment } from '../src/index.js';
 import { DEPLOYMENT_ID } from './support/bundle.js';
+import { startMockModel, type MockModel } from './support/mock-model.js';
 
 const repoRoot = resolve(import.meta.dirname, '../../..');
 const SOLUTION_ID = 'claims-triage';
@@ -135,15 +146,142 @@ async function call(
   return { status: response.status, body: text === '' ? undefined : JSON.parse(text) };
 }
 
+/** One SSE frame, as the contract's `RunEvent` plus the frame's own `id`. */
+interface SseEvent {
+  id: string;
+  type: string;
+  data: {
+    run_id: string;
+    trace_id: string;
+    seq: number;
+    type: string;
+    timestamp: string;
+    payload: Record<string, any>;
+  };
+}
+
+const TERMINAL_EVENTS = ['run.finished', 'run.failed', 'run.cancelled'];
+
+/** Read a Run's stream until its terminal event; the artifact is what the client sees. */
+async function streamRun(baseUrl: string, runId: string, timeoutMs = 60_000): Promise<SseEvent[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const response = await fetch(`${baseUrl}/v1/runs/${runId}/stream`, {
+    headers: { accept: 'text/event-stream' },
+    signal: controller.signal,
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type') ?? '').toContain('text/event-stream');
+
+  const reader = response.body?.getReader();
+  if (reader === undefined) throw new Error('the stream has no body');
+  const decoder = new TextDecoder();
+  const events: SseEvent[] = [];
+  let buffer = '';
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf('\n\n');
+        if (frame.trim() === '') continue;
+        const fields = new Map<string, string>();
+        for (const line of frame.split('\n')) {
+          const separator = line.indexOf(': ');
+          if (separator > 0) fields.set(line.slice(0, separator), line.slice(separator + 2));
+        }
+        events.push({ id: fields.get('id') ?? '', type: fields.get('event') ?? '', data: JSON.parse(fields.get('data') ?? '{}') });
+        if (TERMINAL_EVENTS.includes(events[events.length - 1]?.type ?? '')) {
+          await reader.cancel().catch(() => {});
+          return events;
+        }
+      }
+    }
+    return events;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** `POST /v1/runs`, with the key and trace a client owns. */
+async function createRun(baseUrl: string, input: Record<string, unknown>): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${baseUrl}/v1/runs`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'Idempotency-Key': `compose-smoke-${crypto.randomUUID()}`,
+      traceparent: `00-${newTraceId()}-${randomBytes(8).toString('hex')}-01`,
+    },
+    body: JSON.stringify({ capability_id: 'document-triage', input }),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? undefined : JSON.parse(text) };
+}
+
+/** §7's classification order, weakest first: the run Decision records the strictest. */
+const CLASSIFICATIONS = ['public', 'internal', 'confidential', 'restricted'];
+
+const strictestClassification = (items: Array<Record<string, unknown>>): string =>
+  items
+    .map((item) => String(item['classification'] ?? 'restricted'))
+    .reduce((strictest, current) =>
+      CLASSIFICATIONS.indexOf(current) > CLASSIFICATIONS.indexOf(strictest) ? current : strictest,
+    );
+
+/** Poll `GET /v1/runs/{id}` until `settled` holds; a Run that never settles fails loudly. */
+async function waitForRun(baseUrl: string, runId: string, settled: (status: any) => boolean, timeoutMs = 60_000): Promise<any> {
+  const deadline = Date.now() + timeoutMs;
+  let status: any;
+  while (Date.now() < deadline) {
+    status = await (await fetch(`${baseUrl}/v1/runs/${runId}`)).json();
+    if (settled(status)) return status;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`run ${runId} never settled: ${JSON.stringify(status)}`);
+}
+
+/**
+ * The Decision a Run wrote, read back through the audit surface (C14).
+ *
+ * The trace is one value for the token and the request: context-service refuses a
+ * `traceparent` that disagrees with the token's `trace_id` (§6.1), which is exactly
+ * the propagation A8 asks for.
+ */
+async function provenanceOf(
+  signingKeyPem: string,
+  scopes: string[],
+  contextServiceUrl: string,
+  decisionId: string,
+): Promise<{ status: number; body: any }> {
+  const traceId = newTraceId();
+  return call(contextServiceUrl, `/v1/provenance/${encodeURIComponent(decisionId)}`, {
+    token: executionContext({ signingKeyPem, traceId, scopes }),
+    traceId,
+  });
+}
+
 describe('a bundle comes up green on one machine', () => {
   let work: string;
   let bundleDir: string;
   let deployment: RunningDeployment;
   let signingKeyPem: string;
+  let model: MockModel;
+  /** Set by the cancellation test: the next model call is held open instead of answered. */
+  let holdNextCall: (prompt: string) => boolean = () => false;
+  /** The Decision the completed Run wrote, so the cancellation test can show it survives. */
+  let completedDecision: string | undefined;
 
   beforeAll(async () => {
     work = mkdtempSync(join(tmpdir(), 'fde-compose-smoke-'));
     bundleDir = join(work, 'bundle');
+
+    // 0. The deterministic model endpoint CI substitutes for the vendor (#42).
+    model = await startMockModel({ hold: (prompt) => holdNextCall(prompt) });
 
     // 1. The real bundle, from the locked reference inputs.
     const build = await fde([
@@ -199,8 +337,15 @@ describe('a bundle comes up green on one machine', () => {
       python: pythonInterpreter(),
       // A container resolves its peer through the bundle network; on this host that
       // name is not an address, so the app is told the local one (its own documented
-      // local-run override).
-      envOverrides: { 'mastra-app': { FDE_CONTEXT_SERVICE_URL: 'http://127.0.0.1:8011' } },
+      // local-run override). The model endpoint is the other host-supplied value: the
+      // deployment says *where* the pinned model is, never *which* model it is.
+      envOverrides: {
+        'mastra-app': {
+          FDE_CONTEXT_SERVICE_URL: 'http://127.0.0.1:8011',
+          FDE_MODEL_BASE_URL: model.url,
+          FDE_MODEL_API_KEY: 'ci-model-key',
+        },
+      },
       workDir: join(work, 'deployment'),
       readinessTimeoutMs: 120_000,
     });
@@ -208,6 +353,7 @@ describe('a bundle comes up green on one machine', () => {
 
   afterAll(async () => {
     await deployment?.stop();
+    await model?.stop();
     if (work !== undefined) rmSync(work, { recursive: true, force: true });
   });
 
@@ -381,23 +527,228 @@ describe('a bundle comes up green on one machine', () => {
     expect(run.stdout).toContain('deployed: components aggregate the peer');
   }, STEP_TIMEOUT_MS);
 
-  it('passes the bundle\'s own smoke, at the handshake the deployment can honour today', async () => {
-    // `deploy/smoke.mjs` is the artifact an operator runs after `docker compose up`.
-    // `--steps` stops it after the startup handshake: the Run steps need a model
-    // endpoint and land with #42, and a smoke that skipped them silently would report
-    // a deployment green for checks nobody ran.
+  it('runs one read-only Run end to end: retrieve → model → phase=run Decision → provenance', async () => {
+    const appUrl = deployment.url('mastra-app');
+    const contextServiceUrl = deployment.url('context-service');
+
+    const created = await createRun(appUrl, { query: 'claim C-1001' });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body).toMatchObject({
+      run_id: expect.stringMatching(/^run_[0-9A-HJKMNP-TV-Z]{26}$/),
+      trace_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      status: 'queued',
+      stream_url: `/v1/runs/${created.body['run_id']}/stream`,
+    });
+    const runId = created.body['run_id'] as string;
+    const traceId = created.body['trace_id'] as string;
+
+    // A5 over the deployment: the envelope A2/A5 declare, produced by the Run itself.
+    const events = await streamRun(appUrl, runId);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((event) => event.data.seq)).toEqual(events.map((_, index) => index + 1));
+    expect(events[0]?.type).toBe('run.started');
+    expect(events.at(-1)?.type).toBe('run.finished');
+    expect(events.map((event) => event.type)).toEqual(expect.arrayContaining(['text.delta', 'text.done', 'run.finished']));
+    for (const event of events) {
+      expect(event.id).toBe(String(event.data.seq));
+      expect(event.data.run_id).toBe(runId);
+      expect(event.data.trace_id).toBe(traceId);
+      expect(event.data.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/);
+    }
+
+    const status = await waitForRun(appUrl, runId, (current) => current.status !== 'queued' && current.status !== 'running');
+    expect(status.status, JSON.stringify(status.error)).toBe('succeeded');
+
+    // The answer carries the citations it rests on: retrieved items, by entity, version
+    // and source — resolved against the snapshot the context step made.
+    const citations = (status.output?.citations ?? []) as Array<Record<string, string>>;
+    expect(citations.length).toBeGreaterThan(0);
+    const [citation] = citations;
+    expect(citation).toMatchObject({
+      entity_id: expect.stringMatching(/^fde:acme:/),
+      version: expect.any(String),
+      source_ref: expect.any(String),
+      retrieval_id: expect.stringMatching(/^ret_/),
+    });
+    expect(status.output?.['citedSources']).toContain(`${citation?.['source_ref']}@${citation?.['version']}`);
+
+    // The citation names an item the recipe really returns for this query: the answer
+    // is grounded in the frozen package, not in a string the model invented.
+    const ownTrace = newTraceId();
+    const retrieved = await call(contextServiceUrl, '/v1/context/retrieve', {
+      method: 'POST',
+      traceId: ownTrace,
+      token: executionContext({ signingKeyPem, traceId: ownTrace, scopes: ['context:retrieve'] }),
+      body: { recipe_id: 'claims-context', query: 'claim C-1001' },
+    });
+    expect(retrieved.status, JSON.stringify(retrieved.body)).toBe(200);
+    const items = (retrieved.body.items ?? []) as Array<Record<string, unknown>>;
+    expect(items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          entity_id: citation?.['entity_id'],
+          version: citation?.['version'],
+          source_ref: citation?.['source_ref'],
+        }),
+      ]),
+    );
+
+    // The Decision the Run wrote: readable through the audit surface, with no
+    // backend-internal name in it (C14), and attributed to the user and trace (A8).
+    const decisionId = (status.decisions ?? [])[0] as string;
+    completedDecision = decisionId;
+    expect(decisionId).toMatch(/^dec_[0-9A-HJKMNP-TV-Z]{26}$/);
+    const provenance = await provenanceOf(signingKeyPem, ['provenance:read'], contextServiceUrl, decisionId);
+    expect(provenance.status, JSON.stringify(provenance.body)).toBe(200);
+    expect(provenance.body.decision_id).toBe(decisionId);
+    expect(provenance.body.prov_o).toBeDefined();
+    expect(provenance.body.decision).toMatchObject({
+      decision_id: decisionId,
+      run_id: runId,
+      tenant_id: TENANT_ID,
+      capability_id: 'document-triage',
+      decision_type: 'runtime',
+      phase: 'run',
+      status: 'succeeded',
+      actor: { type: 'user', id: 'adjuster-1' },
+      trace_id: traceId,
+      model: { provider: 'azure-openai', model: 'gpt-5.1', version: '2026-10-01' },
+      prompt_version: expect.stringMatching(/^triage-agent@sha256:[0-9a-f]{64}$/),
+      // §7: the strictest classification over what was retrieved, and an unclassified
+      // item counts as `restricted` — so the number is derived, not assumed.
+      classification: strictestClassification(items),
+    });
+    expect(provenance.body.decision.output_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(provenance.body.decision.input_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(provenance.body.decision).not.toHaveProperty('invocation_id');
+    expect(provenance.body.decision).not.toHaveProperty('action');
+
+    // §8's evidence: every snapshot the Run used, the items the answer cited, and the
+    // answer itself as an artifact.
+    expect(provenance.body.decision.evidence).toEqual(
+      expect.arrayContaining([
+        { type: 'retrieval', retrieval_id: citation?.['retrieval_id'], snapshot_digest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) },
+        {
+          type: 'graph_entity',
+          entity_id: citation?.['entity_id'],
+          version: citation?.['version'],
+          source_ref: citation?.['source_ref'],
+          retrieval_id: citation?.['retrieval_id'],
+        },
+        {
+          type: 'run_artifact',
+          run_id: runId,
+          step_id: 'triage',
+          path: 'output',
+          digest: provenance.body.decision.output_digest,
+        },
+      ]),
+    );
+
+    const serialized = JSON.stringify(provenance.body);
+    for (const internal of ['sqlite', 'rowid', 'prev_hash', 'payload_digest']) {
+      expect(serialized, `the provenance document leaks ${internal}`).not.toContain(internal);
+    }
+  }, STEP_TIMEOUT_MS);
+
+  it('cancels a Run, and the Decision for it still lands in the audit store', async () => {
+    const appUrl = deployment.url('mastra-app');
+    const contextServiceUrl = deployment.url('context-service');
+
+    // Hold the model call open so the Run is genuinely in flight when it is cancelled:
+    // the abort has to reach a call that is still waiting, not one that already ended.
+    holdNextCall = () => true;
+    let created: { status: number; body: any };
+    try {
+      created = await createRun(appUrl, { query: 'claim C-1001' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const before = model.requests.length;
+      const deadline = Date.now() + 30_000;
+      while (model.requests.length <= before) {
+        if (Date.now() > deadline) throw new Error('the Run never reached the model endpoint');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    } finally {
+      holdNextCall = () => false;
+    }
+
+    const runId = created.body['run_id'] as string;
+    const cancelled = await fetch(`${appUrl}/v1/runs/${runId}/cancel`, { method: 'POST' });
+    expect(cancelled.status).toBe(202);
+
+    // C12: `run.cancelled`, an abort that reached the model, and a Decision in the
+    // audit store — the Run ended, its evidence did not.
+    const stream = await streamRun(appUrl, runId);
+    expect(stream.map((event) => event.type)).toContain('run.cancelled');
+    const status = await waitForRun(appUrl, runId, (current) => (current.decisions ?? []).length > 0);
+    expect(status.status).toBe('cancelled');
+    expect(model.aborted).toBeGreaterThan(0);
+
+    const decisionId = (status.decisions ?? [])[0] as string;
+    const provenance = await provenanceOf(signingKeyPem, ['provenance:read'], contextServiceUrl, decisionId);
+    expect(provenance.status, JSON.stringify(provenance.body)).toBe(200);
+    expect(provenance.body.decision).toMatchObject({ run_id: runId, phase: 'run', status: 'cancelled' });
+    // No answer was produced, so there is nothing to digest and no artifact to claim.
+    expect(provenance.body.decision.output_digest).toBeUndefined();
+    expect((provenance.body.decision.evidence ?? []).some((entry: any) => entry.type === 'run_artifact')).toBe(false);
+
+    // The completed Run above kept its own Decision: cancelling a Run does not disturb
+    // another Run's audit record (C12).
+    const kept = await provenanceOf(signingKeyPem, ['provenance:read'], contextServiceUrl, completedDecision as string);
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(kept.body.decision).toMatchObject({ decision_id: completedDecision, phase: 'run', status: 'succeeded' });
+  }, STEP_TIMEOUT_MS);
+
+  it('passes the bundle\'s own A2, A5 and A8 contract tests against the deployed app', async () => {
+    // The emitted artifacts, not a re-implementation: A2 (Run API parity) and A5 (SSE
+    // envelope) drive the HTTP surface as a client, and A8 checks the identity the
+    // app's own issuer mints and the client puts on the wire.
+    for (const caseId of ['A2', 'A5']) {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [join(bundleDir, 'contract-tests/run-api-smoke.mjs'), '--case', caseId, '--base-url', deployment.url('mastra-app')],
+        { cwd: bundleDir },
+      );
+      expect(stdout).toContain(`${caseId}: ok`);
+    }
+
+    const identity = await promisify(execFile)(
+      process.execPath,
+      ['--experimental-strip-types', join(bundleDir, 'contract-tests/identity-smoke.mjs')],
+      { cwd: bundleDir },
+    );
+    expect(identity.stdout).toContain('A8: ok');
+  }, STEP_TIMEOUT_MS);
+
+  it('passes the bundle\'s own smoke, all five steps, against the deployment', async () => {
+    // `deploy/smoke.mjs` is the artifact an operator runs after `docker compose up`:
+    // healthz → readyz → runtime-info → POST /v1/runs (+ idempotent replay) → the
+    // decision's provenance. It carries no address and no credential, so both arrive
+    // from the deployment: the Run API's caller token, and an auditor ExecutionContext
+    // for the audit surface.
     const script = join(bundleDir, 'deploy/smoke.mjs');
+    const auditor = executionContext({
+      signingKeyPem,
+      traceId: newTraceId(),
+      scopes: ['provenance:read'],
+    });
     const run = await promisify(execFile)(process.execPath, [
       script,
       '--base-url',
       deployment.url('mastra-app'),
-      '--steps',
-      'healthz,readyz,runtime-info',
+      '--context-service-url',
+      deployment.url('context-service'),
+      '--token',
+      'compose-smoke-caller',
+      '--audit-token',
+      auditor,
     ]);
 
     expect(run.stdout).toContain('healthz ok');
     expect(run.stdout).toContain('readyz ok');
     expect(run.stdout).toContain('runtime-info ok — 1.4.0');
-    expect(run.stdout).toContain('smoke: 3 passed');
+    expect(run.stdout).toContain('run ok — run_');
+    expect(run.stdout).toContain('provenance ok — dec_');
+    expect(run.stdout).toContain('smoke: 5 passed');
   }, STEP_TIMEOUT_MS);
 });

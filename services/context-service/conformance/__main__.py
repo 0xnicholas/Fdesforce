@@ -8,6 +8,11 @@ Exit code is 0 when every *implemented* case passed. Pending cases are reported,
 not counted as passes: the summary always says how many of C1–C15 are still
 missing, so a green run cannot be mistaken for full conformance.
 
+A case this suite cannot own is marked `covered_by`: C11 and C12 are Runtime API
+behaviour, and they are asserted against a deployed bundle's Run API by
+`pnpm test:compose`. Those are reported as `ELSEWHERE` with the command that runs
+them, and are neither a pass here nor a gap.
+
 Cases that need the service get one real spawned process, shared for the run
 (`conformance.harness.ServiceProcess`) — uvicorn, a free port, a temp data
 volume, and the two issuer public keys the topology binds.
@@ -31,10 +36,12 @@ def _format(case: Case, status: str, detail: str) -> str:
 
 def list_cases() -> int:
     for case in CASES:
-        if case.run is None:
-            print(_format(case, "TODO", f"{case.title} (needs {case.owner})"))
-        else:
+        if case.run is not None:
             print(_format(case, "READY", case.title))
+        elif case.covered_by is not None:
+            print(_format(case, "ELSEWHERE", f"{case.title} ({case.covered_by})"))
+        else:
+            print(_format(case, "TODO", f"{case.title} (needs {case.owner})"))
     return 0
 
 
@@ -60,6 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     failures = 0
     passed = 0
     pending = 0
+    elsewhere = 0
     service: ServiceProcess | None = None
     try:
         if any(case.run is not None and case.needs_service for case in selected):
@@ -67,8 +75,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         for case in selected:
             if case.run is None:
-                pending += 1
-                print(_format(case, "SKIP", f"{case.title} (needs {case.owner})"))
+                if case.covered_by is None:
+                    pending += 1
+                    print(_format(case, "SKIP", f"{case.title} (needs {case.owner})"))
+                else:
+                    elsewhere += 1
+                    print(_format(case, "ELSEWHERE", f"{case.title} ({case.covered_by})"))
                 continue
             try:
                 checks = case.run(CaseContext(documents=documents, service=service))
@@ -91,8 +103,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     total = len(CASES)
     print(
-        f"\n{passed} passed, {failures} failed, {pending} not implemented "
-        f"({passed}/{total} cases have a runner)"
+        f"\n{passed} passed, {failures} failed, {pending} not implemented, "
+        f"{elsewhere} covered elsewhere ({passed}/{total} cases have a runner here)"
     )
     return 1 if failures else 0
 

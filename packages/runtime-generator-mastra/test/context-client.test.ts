@@ -22,6 +22,7 @@ interface RunContext {
   runId: string;
   traceId: string;
   token: string;
+  mint?: () => string;
   traceparent: string;
   signal?: AbortSignal;
   deadline?: number;
@@ -270,6 +271,40 @@ describe('the retry policy', () => {
 
     await expect(probe.client.retrieve(context(), retrieve)).resolves.toEqual({ ok: true });
     expect(probe.calls).toHaveLength(2);
+  });
+});
+
+describe('the credential each attempt presents', () => {
+  it('mints a fresh ExecutionContext per attempt, because `jti` is a replay guard', async () => {
+    // A token is a credential for one call (§5.1): context-service refuses a second
+    // request that reuses one. A retried write must therefore carry a new token and
+    // the *same* idempotency key — the first makes the call admissible, the second
+    // makes it the same write.
+    const probe = await harness([
+      json(503, errorBody('unavailable', true)),
+      json(200, { decision_id: 'dec_01ARZ3NDEKTSV4RRFFQ69G5FAV' }),
+    ]);
+    let minted = 0;
+
+    await probe.client.recordDecision(
+      context({ mint: () => `token-${(minted += 1)}` }),
+      { decision_id: 'dec_01ARZ3NDEKTSV4RRFFQ69G5FAV' },
+      { idempotencyKey: 'decision-1-decision-1' },
+    );
+
+    expect(probe.calls.map((call) => call.headers['authorization'])).toEqual(['Bearer token-1', 'Bearer token-2']);
+    expect(probe.calls.map((call) => call.headers['Idempotency-Key'])).toEqual([
+      'decision-1-decision-1',
+      'decision-1-decision-1',
+    ]);
+  });
+
+  it('falls back to the Run’s token when the Run service cannot mint one', async () => {
+    const probe = await harness([json(200, { items: [] })]);
+
+    await probe.client.retrieve(context(), retrieve);
+
+    expect(probe.calls[0]?.headers['authorization']).toBe('Bearer header.payload.signature');
   });
 });
 
