@@ -37,6 +37,10 @@ pnpm generate          # regenerate packages/contracts-client/src/generated from
 pnpm generate:check    # fail if the committed generated code is stale
 pnpm test:compose      # the deployment smoke: a real bundle booted as processes (#41)
 
+# the same deployment, kept running for local development (state in .dev/):
+pnpm dev start         # build + provision + boot migrate → context-service → ingest → mastra-app
+pnpm dev status        # readiness of both services; also: stop, restart, logs
+
 # the authoring chain (build first: the bin is dist/)
 pnpm build
 node packages/cli/dist/main.js spec validate --spec examples/spec/acme/claims-triage

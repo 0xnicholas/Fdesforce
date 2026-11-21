@@ -15,7 +15,8 @@
     "test:compose": "vitest run --config vitest.smoke.config.ts",
     "generate": "pnpm --filter @fde/contracts-client run generate",
     "generate:check": "pnpm --filter @fde/contracts-client run generate:check",
-    "verify": "pnpm run typecheck && pnpm run generate:check && pnpm run test"
+    "verify": "pnpm run typecheck && pnpm run generate:check && pnpm run test",
+    "dev": "bash scripts/dev.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

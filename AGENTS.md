@@ -7,6 +7,7 @@ pnpm install
 pnpm verify        # typecheck + generated-code freshness + tests; this is what CI runs
 pnpm test          # vitest
 pnpm test:compose  # the deployment smoke (#41): a real bundle booted as processes
+pnpm dev start     # boot the reference deployment locally; scripts/dev.sh also has stop/restart/status/logs
 pnpm generate      # regenerate packages/contracts-client/src/generated from contracts/
 ```
 

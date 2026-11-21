@@ -156,3 +156,11 @@ context-service's dependencies and occupies the deployment's fixed ports:
 pnpm test:compose        # only the deployment smoke
 pnpm test                # everything else (excludes *.smoke.test.ts)
 ```
+
+`scripts/dev-server.mjs` keeps the same deployment running for local development
+(driven by the root `pnpm dev`, state in `.dev/`): it provisions the reference
+bundle the way the smoke does, boots the chain through `startDeployment`, and stays
+alive to own the child processes. It is also how the manual real-model gate gets its
+deployment: export `FDE_MODEL_BASE_URL`/`FDE_MODEL_API_KEY` before `pnpm dev start`
+and the app talks to the real endpoint instead of the deterministic stand-in
+([`docs/real-model-smoke.md`](../../docs/real-model-smoke.md)).

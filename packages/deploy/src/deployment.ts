@@ -200,7 +200,11 @@ export function startDeployment(input: StartDeploymentInput): RunningDeployment 
     mkdirSync(join(workDir, 'sources'), { recursive: true });
     copySource(source, target);
     const modules = input.moduleSources?.[name];
-    if (modules !== undefined) symlinkSync(modules, join(target, 'node_modules'), 'dir');
+    if (modules !== undefined) {
+      // A reused workDir still holds the link the previous start staged.
+      rmSync(join(target, 'node_modules'), { force: true });
+      symlinkSync(modules, join(target, 'node_modules'), 'dir');
+    }
     stages.set(key, target);
     return target;
   };

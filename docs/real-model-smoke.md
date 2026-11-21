@@ -3,6 +3,11 @@
 > 状态：Slice 1 验收项，对应「真实模型 smoke（手动 gate）」(#43)。gate 的流程、证据
 > 格式与 CI 彩排已落地；[ADR-0003](adr/0003-runtime-and-integration-contract.md) 的
 > 「真实 LLM tool 选择未验证」以一次真实 endpoint 的 gate 运行为关闭证据。
+>
+> 首次执行：2026-11-21，DeepSeek endpoint（`deepseek-v4-pro`），五步全过；证据与两
+> 个真实发现（strict `json_schema` 被拒 → `jsonPromptInjection: 'auto'`；reasoning
+> 预算耗尽被记为成功 → #44）在
+> [#43](https://github.com/0xnicholas/Fdesforce/issues/43#issuecomment-7057212394)。
 
 ## 为什么需要一个手动 gate
 

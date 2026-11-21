@@ -24,7 +24,9 @@ export interface ModelRequest {
   authorization: string;
   body: {
     model?: string;
-    messages?: Array<{ role: string; content: string }>;
+    // A string, or content parts once structured output is injected into the prompt
+    // (`jsonPromptInjection: 'auto'`, #43) rather than sent as a strict response_format.
+    messages?: Array<{ role: string; content: string | Array<{ type: string; text?: string }> }>;
     response_format?: { type?: string; json_schema?: { schema?: unknown } };
   };
 }
@@ -40,6 +42,13 @@ export interface MockModel {
 
 /** The evidence line the prompt template renders: `entity_id [source_ref@version]: content`. */
 const EVIDENCE = /(\S+) \[(\S+)@([^\]]+)\]: /;
+
+/** The prompt as text, whether the client sent a string or content parts. */
+const promptText = (content: string | Array<{ type: string; text?: string }> | undefined): string => {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((part) => part.text ?? '').join('\n');
+  return '';
+};
 
 export interface MockModelOptions {
   /**
@@ -71,7 +80,7 @@ export async function startMockModel(options: MockModelOptions = {}): Promise<Mo
       if (!response.writableEnded) aborted += 1;
     });
 
-    const prompt = body.messages?.find((message) => message.role === 'user')?.content ?? '';
+    const prompt = promptText(body.messages?.find((message) => message.role === 'user')?.content);
     if (options.hold?.(prompt) === true) return;
 
     const cited = EVIDENCE.exec(prompt);

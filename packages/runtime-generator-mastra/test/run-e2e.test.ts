@@ -195,7 +195,9 @@ const startModel = async (): Promise<Stub & { aborted: number }> => {
   const server: Server = createServer(async (request, response) => {
     const text = await bodyOf(request);
     const body = JSON.parse(text) as {
-      messages?: Array<{ role: string; content: string }>;
+      // A string, or content parts once structured output is injected into the
+      // prompt (`jsonPromptInjection: 'auto'`, #43) rather than a strict response_format.
+      messages?: Array<{ role: string; content: string | Array<{ type: string; text?: string }> }>;
       response_format?: { type?: string; json_schema?: { schema?: unknown } };
     };
     requests.push({
@@ -206,7 +208,11 @@ const startModel = async (): Promise<Stub & { aborted: number }> => {
       body: body as unknown as Record<string, any>,
     });
 
-    const prompt = body.messages?.find((message) => message.role === 'user')?.content ?? '';
+    const userContent = body.messages?.find((message) => message.role === 'user')?.content;
+    const prompt =
+      typeof userContent === 'string'
+        ? userContent
+        : (userContent ?? []).map((part) => part.text ?? '').join('\n');
     const cited = /(\S+) \[(\S+)@([^\]]+)\]/.exec(prompt);
     const answer = {
       claimId: 'C-1001',
@@ -482,7 +488,13 @@ describe('a read-only Run', () => {
     expect(retrieveTraceId).toBe(created.body['trace_id']);
     const completion = model.requests.at(-1);
     expect(completion?.body?.['model']).toBe('gpt-5.1');
-    expect(completion?.body?.['response_format']).toMatchObject({ type: 'json_schema' });
+    // Structured output degrades to the wire a real endpoint can be assumed to accept
+    // (#43): `jsonPromptInjection: 'auto'` puts the pinned schema in the prompt rather
+    // than a strict `json_schema` response_format an endpoint may reject outright.
+    expect(completion?.body?.['response_format']).toBeUndefined();
+    const wirePrompt = JSON.stringify(completion?.body?.['messages']);
+    expect(wirePrompt).toContain('Return your response as JSON matching this schema');
+    expect(wirePrompt).toContain('citedSources');
     expect(completion?.authorization).toBe('Bearer ci-model-key');
   });
 
@@ -548,8 +560,7 @@ describe('a read-only Run', () => {
     // Wait until the model call is actually in flight: cancelling before the workflow
     // starts would test the queue, not the propagation.
     const deadline = Date.now() + 20_000;
-    const prompt = (): string =>
-      (model.requests.at(-1)?.body?.['messages'] as Array<{ content: string }> | undefined)?.map((message) => message.content).join('\n') ?? '';
+    const prompt = (): string => JSON.stringify(model.requests.at(-1)?.body?.['messages'] ?? '');
     while (!prompt().includes('slow')) {
       if (Date.now() > deadline) throw new Error('the Run never reached the model');
       await new Promise((resolve) => setTimeout(resolve, 50));

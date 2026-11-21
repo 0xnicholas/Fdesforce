@@ -451,6 +451,15 @@ same seam a customer uses to point a deployment at their own endpoint. The secre
 arrives as `FDE_MODEL_API_KEY`; an endpoint with no secret sends the empty key it was
 given rather than inventing one.
 
+How the structured output reaches that endpoint is the runtime's call, not the
+build's: the agent step emits `structuredOutput: { schema, jsonPromptInjection: 'auto' }`,
+so a model the capability registry marks as supporting a strict JSON schema gets it
+natively, and one it marks (or leaves) incapable gets the schema injected into the
+prompt as plain JSON instructions instead — the wire every OpenAI-compatible endpoint
+accepts. The real-model gate (#43) is what made this the emitted shape: DeepSeek
+answers strict `json_schema` with `400`, and a gate that can only run against
+registry-known vendors is not a gate.
+
 **The answer carries citations.** The Agent's structured output is the Spec's answer
 schema (`triage.output.json`), and the prompt template asks for `citedSources`. The
 Run resolves those values against the snapshot it retrieved (`runtime/evidence.ts`):

@@ -247,7 +247,7 @@ describe('the workflow', () => {
     const workflow = content(app().files, 'mastra-app/src/workflows/document-triage-flow.ts');
 
     expect(workflow).toMatch(/from '\.\.\/schemas\/triage_output\.ts'/);
-    expect(workflow).toMatch(/structuredOutput: \{ schema: triageOutputSchema \}/);
+    expect(workflow).toMatch(/structuredOutput: \{ schema: triageOutputSchema, jsonPromptInjection: 'auto' \}/);
   });
 });
 
