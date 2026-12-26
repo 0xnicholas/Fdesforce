@@ -24,8 +24,10 @@ jobs:
       # client disagree, then run the suite (schema drift, digests, crossref).
       - run: pnpm verify
 
+  # Pinned to 24.04: the toolchain's Python (3.12.2) has no build for the newer
+  # `ubuntu-latest` image, so `setup-python` cannot provide it there.
   context-service:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: services/context-service
@@ -51,8 +53,8 @@ jobs:
       # pinned" gap, and the same script runs inside the image build.
       - run: python scripts/semantica_surface.py
       - run: ruff check app conformance scripts tests
-      # The real-process tests and the C1–C15 runner. C1 and C10 have runners in
-      # this slice; the rest are reported as pending with their owning ticket.
+      # The real-process tests and the C1–C15 runner. C9, C11 and C12 are asserted
+      # by the deployment smoke (`compose-smoke`) and are reported as covered there.
       - run: python -m pytest
       - run: python -m conformance
 
@@ -62,7 +64,7 @@ jobs:
   # and the Python context-service the deployment runs — and the deployment's fixed
   # ports. `pnpm test` excludes it.
   compose-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

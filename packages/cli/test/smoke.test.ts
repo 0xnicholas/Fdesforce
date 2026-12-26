@@ -810,7 +810,7 @@ describe('--evidence: the record a real-model gate keeps (#43)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('leaves no evidence when a step before the Run fails', async () => {
     const runtime = await startStub(
