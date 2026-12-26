@@ -250,6 +250,15 @@ describe('the workflow', () => {
     expect(workflow).toMatch(/from '\.\.\/schemas\/triage_output\.ts'/);
     expect(workflow).toMatch(/structuredOutput: \{ schema: triageOutputSchema, jsonPromptInjection: 'auto' \}/);
   });
+
+  it("checks the agent step's call for an answer before anything reaches the stream, with the Profile's output budget", () => {
+    const workflow = content(app().files, 'mastra-app/src/workflows/document-triage-flow.ts');
+    const budget = generateInput().modelProfiles?.['standard']?.spec.params?.maxOutputTokens;
+
+    expect(budget).toBe(2000);
+    expect(workflow).toContain("const text = answeredText(result, { step: 'triage', maxOutputTokens: 2000 });");
+    expect(workflow.indexOf('answeredText(result')).toBeLessThan(workflow.indexOf("run.emit?.('text.done'"));
+  });
 });
 
 describe('the tools', () => {

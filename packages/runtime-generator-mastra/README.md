@@ -512,9 +512,13 @@ and the Run records no Decision id — an honest gap instead of a silent one.
 `test/run-e2e.test.ts` drives the whole sequence through the generated app as a
 process, with a stub context-service and a deterministic model: the retrieval's
 trace, the Decision's payload (including its evidence and its actor), the stream's
-envelope, a cancellation that aborts a model call in flight, and the
-`audit_incomplete` path. `pnpm test:compose` then does the same against a real
-bundle: real context-service, real frozen package, deterministic model endpoint.
+envelope, a cancellation that aborts a model call in flight, the
+`audit_incomplete` path, a model that spends its budget without answering (#44:
+failed Run, `status=failed` Decision, `run.failed` and no empty `text.done`), and
+a context-service that stays down past the retries (the step's `unavailable`
+reaches the Run and the Decision as `unavailable`). `pnpm test:compose` then does
+the same against a real bundle: real context-service, real frozen package,
+deterministic model endpoint.
 
 ## The contract copy
 
@@ -668,6 +672,7 @@ is recorded here so an FDE engineer reading the tree knows where it went.
 | `test/state-store.test.ts` | the emitted state store on a real database file: migration, restart, event log, idempotency, the Decision ids a Run wrote |
 | `test/context-client.test.ts` | the emitted client against a recording transport: the whole §7.1 retry policy, and one token per attempt |
 | `test/model.test.ts` | the emitted model resolution: the Profile's identity with and without a deployment endpoint |
+| `test/model-output.test.ts` | the emitted answer check: an answered call passes through; a budget-exhausted or empty one fails with the wire facts (#44) |
 | `test/evidence.test.ts` | the emitted evidence module: citation resolution, retrieval evidence, the strictest classification, and the `phase=run` payload |
 | `test/run-e2e.test.ts` | a real Run through the generated app as a process, with a stub context-service and a deterministic model endpoint |
 | `test/runtime-info.test.ts` | the emitted handshake: the document against `runtime-info.schema.json`, the aggregate, and every build-side and peer-side refusal, driven through `handshake()` with a stub peer |
