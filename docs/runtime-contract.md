@@ -537,7 +537,7 @@ sequenceDiagram
 - 检索失败/超时：`retrieve` 返回 `degraded=true` + `reason`，不编造上下文。Capability Policy 决定继续（无上下文）还是失败。
 - 图规模超限：`degraded=true` + `reason=scale_limit`；不静默全表扫描。
 - 审计写失败：带副作用的 Run **fail closed**；只读 Run 可返回结果并标记 `audit_incomplete`，但不得声称已审计；run-level Decision 缺失也必须显式标记。
-- 模型/provider 失败：由 Mastra 处理；重试/降级策略写 Capability Policy；失败 Run 必须写 outcome Decision（`status=failed`；副作用结果未知用 `status=unknown`，见 §7.4）。
+- 模型/provider 失败：由 Mastra 处理；重试/降级策略写 Capability Policy；失败 Run 必须写 outcome Decision（`status=failed`；副作用结果未知用 `status=unknown`，见 §7.4）。模型在预算内没有作答——`finish_reason=length`、空 `content`／空 structured output（reasoning 模型把 `maxOutputTokens` 全部花在 reasoning 上）——同样是模型失败：Run `failed`，不记伪答案（#44）。
 
 ### 7.4 record-before-act
 

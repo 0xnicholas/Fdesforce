@@ -631,7 +631,7 @@ _Avoid_: Backdoor, Emergency admin。
 - `profile_id`、`version`（semver）、`status`：`active | deprecated`。
 - `kind`：`chat | embedding`；`embedding` 必填 `dimensions` 且**禁止 fallback**（静默换向量空间比 chat fallback 更危险）；embedding 维度变更 = 不兼容，必须先 purge 对应 namespace 再重建，v0 不提供在线 reindex。
 - `provider`、`model`、`model_version`：provider 的不可变 snapshot/version；拒绝 `latest`、alias 和浮动 tag。
-- `params`：temperature、topP、maxOutputTokens、seed、stop、responseFormat 等受控参数；provider 特有参数进 `extra`，未知参数拒绝。
+- `params`：temperature、topP、maxOutputTokens、seed、stop、responseFormat 等受控参数；provider 特有参数进 `extra`，未知参数拒绝。`maxOutputTokens` 是一次 completion 的输出上限，对 reasoning 模型**包含 reasoning tokens**（provider 把 `reasoning_content` 计入同一个 `max_tokens`，DeepSeek 实测如此）；预算不够时模型在作答前被截断（`finish_reason=length`、空 `content`），runtime 按模型失败处理——Run `failed`、Decision `status=failed`，不记空答案（#44）。修法是调大预算（新 Profile 版本、重 lock），不是重试。
 - `fallback`：有序 fallback 列表，最多 1 跳；只允许 `timeout | rate_limit | provider_5xx` 触发，不允许内容/安全/策略失败触发；拒绝自引用和环。
 - `compatibility`：`runtimeContract`、`specMajor`。
 - `capabilities`：`contextWindow`、`toolCalling`、`jsonMode` 等运行时能力声明。

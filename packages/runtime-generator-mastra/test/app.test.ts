@@ -60,6 +60,7 @@ describe('the file set', () => {
       'mastra-app/src/runtime/execution-context.ts',
       'mastra-app/src/runtime/identity.ts',
       'mastra-app/src/runtime/ids.ts',
+      'mastra-app/src/runtime/model-output.ts',
       'mastra-app/src/runtime/model.ts',
       'mastra-app/src/runtime/retrieval.ts',
       'mastra-app/src/runtime/roles.ts',

@@ -19,6 +19,7 @@ import {
   migrateModule,
   routerModule,
   modelModule,
+  modelOutputModule,
   runRegistryModule,
   runServiceModule,
   sseModule,
@@ -182,6 +183,7 @@ export function generateAppFiles(input: RuntimeGenerateInput, generatorVersion: 
     executionContextModule(generatorVersion),
     evidenceModule(generatorVersion),
     modelModule(generatorVersion),
+    modelOutputModule(generatorVersion),
     contextClientModule(generatorVersion),
     retrievalModule(generatorVersion),
     idsModule(generatorVersion),
@@ -208,7 +210,7 @@ export function generateAppFiles(input: RuntimeGenerateInput, generatorVersion: 
     ...tools.map((name) => toolModule(input, name, generatorVersion)),
     ...Object.keys(input.spec.spec.workflows ?? {})
       .sort()
-      .map((workflowId) => workflowModule(input, workflowId, generatorVersion)),
+      .map((workflowId) => workflowModule(input, workflowId, generatorVersion, models)),
   ];
 
   return sortedFiles(files);
@@ -690,6 +692,7 @@ function workflowModule(
   input: RuntimeGenerateInput,
   workflowId: string,
   generatorVersion: string,
+  models: Map<string, ModelBinding>,
 ): GeneratedFile {
   const workflow = (input.spec.spec.workflows ?? {})[workflowId] as Workflow;
   const recipes = input.spec.spec.semantic?.recipeBindings ?? {};
@@ -729,6 +732,9 @@ function workflowModule(
     }
 
     if (step.type === 'agent') {
+      // The Profile's output budget, baked into the Agent: the failure message names
+      // it, because "the model ran out of tokens" only means something beside the number.
+      const budget = models.get(step.agent)?.settings['maxOutputTokens'];
       stepBlocks.push(
         [
           `const ${constName} = createStep({`,
@@ -762,8 +768,11 @@ function workflowModule(
           '    // §7.5: the answer is what the client is waiting for, so it reaches the stream',
           '    // as `text.delta`/`text.done` rather than appearing only in the final status.',
           '    // Structured output makes `text` the JSON the schema asked for — what the Agent',
-          "    // produced, not a paraphrase of it.",
-          "    const text = typeof result.text === 'string' ? result.text : '';",
+          "    // produced, not a paraphrase of it. #44: a call that returns without an answer —",
+          '    // a reasoning model spending its whole budget on reasoning, `finish_reason=length`,',
+          '    // empty content — is a model failure, so the step throws and the Run fails rather',
+          '    // than streaming an empty `text.done` and recording an answer nobody gave.',
+          `    const text = answeredText(result, { step: '${step.id}'${budget === undefined ? '' : `, maxOutputTokens: ${budget}`} });`,
           "    if (text !== '') run.emit?.('text.delta', { text });",
           "    run.emit?.('text.done', { text });",
           '    return result.object;',
@@ -800,6 +809,7 @@ function workflowModule(
       ...usedAgents.map((agentId) => `import { ${identifier(agentId)} } from '../agents/${agentId}.ts';`),
       "import { contextClient } from '../runtime/context-client.ts';",
       "import { runContext } from '../runtime/execution-context.ts';",
+      "import { answeredText } from '../runtime/model-output.ts';",
       "import type { RetrieveResponse } from '../runtime/retrieval.ts';",
       "import { retrieveResponseSchema } from '../runtime/retrieval.ts';",
       ...usedSchemas.map((path) => `import { ${schemaExportName(path)} } from '../schemas/${moduleName(path)}.ts';`),
