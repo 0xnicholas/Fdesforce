@@ -143,6 +143,13 @@ const startContextService = async (): Promise<Stub> => {
       const query = String(recorded.body?.['query'] ?? '');
       const slow = query.includes('slow');
       const exhaust = query.includes('exhaust');
+      // A dependency that stays down past the client's retries: the step fails with
+      // the contract's own `unavailable`, which the Run has to carry through intact.
+      if (query.includes('outage')) {
+        return json(response, 503, {
+          error: { code: 'unavailable', message: 'the graph is reloading', retryable: true, trace_id: claims.trace_id },
+        });
+      }
       return json(response, 200, {
         retrieval_id: RETRIEVAL_ID,
         items: slow
@@ -694,6 +701,27 @@ describe('a read-only Run', () => {
     expect(events.map((event) => event.type)).toEqual(['run.started', 'run.failed']);
     expect(events.at(-1)?.data['payload']).toMatchObject({ error: { code: 'internal', retryable: false, details: { reason: 'model_output_truncated' } } });
     expect((events.at(-1)?.data['payload'] as Record<string, any>)['error']['message']).toContain('finish_reason=length');
+  });
+
+  it('carries a step’s classified failure through to the Run and its Decision with the contract code it threw', { timeout: 60_000 }, async () => {
+    const created = await createRun({ query: 'outage: claim C-1006' }, 'outage');
+    const runId = created.body['run_id'] as string;
+
+    const status = await waitFor(runId, (current) => current.status === 'succeeded' || current.status === 'failed');
+    // §7.1: the client retried the retryable 503 (three attempts in all) before the
+    // step failed; §3.4: what the client then reads is the dependency's own code,
+    // not a generic `internal` — a step's error reaches the Run service as Mastra
+    // serialized it, and its code and details survive that.
+    expect(status.status).toBe('failed');
+    expect(status.error).toMatchObject({ code: 'unavailable', retryable: true, message: 'the graph is reloading', trace_id: created.body['trace_id'] });
+    expect(contextService.requests.filter((request) => request.path === '/v1/context/retrieve' && String(request.body?.['query'] ?? '').includes('outage'))).toHaveLength(3);
+
+    const decision = decisionsWritten().find((entry) => entry['run_id'] === runId);
+    expect(decision).toMatchObject({ phase: 'run', status: 'failed', run_id: runId });
+    expect(decision?.['rationale']).toBe(`Run ${runId} failed: unavailable: the graph is reloading`);
+    // Nothing was retrieved, so the Decision claims no evidence and no artifact.
+    expect(decision).not.toHaveProperty('evidence');
+    expect(decision?.['output_digest']).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
   it('passes the bundle’s own A2 and A5 contract tests against this app', { timeout: 120_000 }, async () => {
