@@ -56,15 +56,19 @@ importers:
 
   packages/deploy:
     dependencies:
-      '@fde/bundle':
-        specifier: workspace:*
-        version: link:../bundle
       '@fde/spec':
         specifier: workspace:*
         version: link:../spec
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
+    devDependencies:
+      '@fde/bundle':
+        specifier: workspace:*
+        version: link:../bundle
+      '@fde/cli':
+        specifier: workspace:*
+        version: link:../cli
 
   packages/runtime-generator:
     dependencies:
