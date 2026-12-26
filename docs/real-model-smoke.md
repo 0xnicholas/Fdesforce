@@ -92,6 +92,14 @@ endpoint 是 mock 的地址，证据写在临时目录，不进 Release。CI 不
    交付仓库的 `release-evidence/`），并附到交付/Release 记录上。Slice 2 的
    `fde release approve` 会把它纳入 gate。
 
+**Run 以 `finish_reason=length` 失败时怎么读**：模型的输出预算（Model Profile 的
+`params.maxOutputTokens`）在作答前耗尽——reasoning 模型把 reasoning tokens 计入同
+一个上限，提示词越长、检索到的上下文越多越容易发生（#43 的 gate Run 过了，同一
+部署的一次带真实检索的演示 Run 没过）。这是 Profile 的预算问题，不是 endpoint
+问题：提高 `maxOutputTokens`（新 Profile 版本、重 lock、重建）后重跑。runtime 把
+它记为失败 Run（`status=failed`，`details.reason=model_output_truncated`），不会
+记成成功（#44）。
+
 ## 证据文档
 
 ```json

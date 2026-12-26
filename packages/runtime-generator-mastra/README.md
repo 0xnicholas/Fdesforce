@@ -55,6 +55,7 @@ mastra-app/
   src/runtime/router.ts            the HTTP surface: routes, SSE responses, error envelopes
   src/runtime/run-service.ts       capability → workflow, RequestContext, abort propagation
   src/runtime/model.ts             the Model Profile's identity plus the deployment's endpoint
+  src/runtime/model-output.ts      the model's answer, or the failure that it did not answer (#44)
   src/runtime/evidence.ts          the Run's evidence and the `phase=run` Decision
   src/runtime/context-client.ts    the single seam to context-service, with the retry policy
   src/runtime/config.ts            deployment + identity settings from environment variables
@@ -459,6 +460,21 @@ prompt as plain JSON instructions instead — the wire every OpenAI-compatible e
 accepts. The real-model gate (#43) is what made this the emitted shape: DeepSeek
 answers strict `json_schema` with `400`, and a gate that can only run against
 registry-known vendors is not a gate.
+
+**A model that does not answer is a failure, not an answer (#44).** Before anything
+reaches the stream or the Decision, the agent step reads the call through
+`runtime/model-output.ts`: `finish_reason=length` — a reasoning model that spent its
+whole `maxOutputTokens` on `reasoning_content` and returned empty `content` — or a
+call that ends with no structured output throws, so the Run fails and its Decision
+is `status=failed`: the retrieval evidence, no answer, no model, no artifact.
+Mastra alone would not fail that call. Its structured-output check returns early on
+empty text, before it looks at the finish reason, and leaves `object` undefined —
+which the Run would otherwise have recorded as a `succeeded` answer of
+`{citations: []}`. The failure carries the wire facts (`finish_reason`,
+`completion_tokens`, `reasoning_tokens`, the Profile's budget) in its message and
+`details`; the run service passes a step's classified `code`/`details` through to
+`RunStatus.error` and `run.failed`, where before every step failure read
+`internal: [object Object]`.
 
 **The answer carries citations.** The Agent's structured output is the Spec's answer
 schema (`triage.output.json`), and the prompt template asks for `citedSources`. The

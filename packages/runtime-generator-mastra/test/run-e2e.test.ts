@@ -137,12 +137,19 @@ const startContextService = async (): Promise<Stub> => {
       const claims = claimsOf(recorded.authorization);
       retrieveTraceId = claims.trace_id;
       // The retrieval's query is the only thing the Run input reaches before the model,
-      // so the cancel case rides it: an item whose content says "slow" makes the model
-      // stub hold the call open long enough for the client to cancel it.
-      const slow = String(recorded.body?.['query'] ?? '').includes('slow');
+      // so the special cases ride it: an item whose content says "slow" makes the model
+      // stub hold the call open long enough for the client to cancel it, and one that
+      // says "exhaust" makes it spend its whole output budget on reasoning (#44).
+      const query = String(recorded.body?.['query'] ?? '');
+      const slow = query.includes('slow');
+      const exhaust = query.includes('exhaust');
       return json(response, 200, {
         retrieval_id: RETRIEVAL_ID,
-        items: slow ? [{ ...CLAIM, content: 'slow-path claim C-#### for 1,200 EUR' }, POLICY] : [CLAIM, POLICY],
+        items: slow
+          ? [{ ...CLAIM, content: 'slow-path claim C-#### for 1,200 EUR' }, POLICY]
+          : exhaust
+            ? [{ ...CLAIM, content: 'budget-exhausting claim C-#### for 1,200 EUR' }, POLICY]
+            : [CLAIM, POLICY],
         degraded: false,
         trace_id: claims.trace_id,
         snapshot_digest: SNAPSHOT_DIGEST,
@@ -232,6 +239,32 @@ const startModel = async (): Promise<Stub & { aborted: number }> => {
       // `close` fired before this listener existed.
       response.on('close', () => {
         if (!response.writableEnded) aborted += 1;
+      });
+      return;
+    }
+
+    // The #44 wire, as a reasoning model serves it when the Profile's output budget
+    // is too small for the prompt: every `max_tokens` goes to `reasoning_content`,
+    // `content` comes back empty and the completion ends with `finish_reason=length`.
+    if (prompt.includes('exhaust')) {
+      json(response, 200, {
+        id: 'chatcmpl-exhausted',
+        object: 'chat.completion',
+        created: 1,
+        model: 'gpt-5.1',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: '', reasoning_content: 'The claim is for 1,200 EUR, and the policy says' },
+            finish_reason: 'length',
+          },
+        ],
+        usage: {
+          prompt_tokens: 64,
+          completion_tokens: 2000,
+          total_tokens: 2064,
+          completion_tokens_details: { reasoning_tokens: 2000 },
+        },
       });
       return;
     }
@@ -381,7 +414,7 @@ interface RunStatus {
   trace_id: string;
   status: string;
   output?: Record<string, any>;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; retryable?: boolean; details?: Record<string, any> };
   decisions?: string[];
 }
 
@@ -398,6 +431,53 @@ const waitFor = async (runId: string, predicate: (status: RunStatus) => boolean,
 
 const decisionsWritten = (): Record<string, any>[] =>
   contextService.requests.flatMap((request) => (request.path === '/v1/decisions' && request.body !== undefined ? [request.body] : []));
+
+interface StreamEvent {
+  id: string;
+  type: string;
+  data: Record<string, any>;
+}
+
+const TERMINAL_EVENTS = ['run.finished', 'run.failed', 'run.cancelled'];
+
+/** The Run's stream from seq 1 to its terminal event, as the contract frames it (§7.5). */
+const streamEvents = async (runId: string): Promise<{ status: number; events: StreamEvent[] }> => {
+  const response = await fetch(`${appUrl}/v1/runs/${runId}/stream`, { headers: { accept: 'text/event-stream' } });
+  const reader = response.body?.getReader();
+  if (reader === undefined) throw new Error('the stream has no body');
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const events: StreamEvent[] = [];
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary >= 0) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf('\n\n');
+      if (frame.trim() === '') continue;
+      const fields = new Map<string, string>();
+      for (const line of frame.split('\n')) {
+        const separator = line.indexOf(': ');
+        if (separator > 0) fields.set(line.slice(0, separator), line.slice(separator + 2));
+      }
+      events.push({
+        id: fields.get('id') ?? '',
+        type: fields.get('event') ?? '',
+        data: JSON.parse(fields.get('data') ?? '{}') as Record<string, any>,
+      });
+      if (TERMINAL_EVENTS.includes(events.at(-1)?.type ?? '')) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    if (TERMINAL_EVENTS.includes(events.at(-1)?.type ?? '')) break;
+  }
+  return { status: response.status, events };
+};
 
 describe('a read-only Run', () => {
   it('retrieves, answers with its citations, and terminates with a phase=run Decision', { timeout: 60_000 }, async () => {
@@ -502,41 +582,8 @@ describe('a read-only Run', () => {
     const created = await createRun({ query: 'claim C-1002' }, 'stream');
     const runId = created.body['run_id'] as string;
 
-    const response = await fetch(`${appUrl}/v1/runs/${runId}/stream`, { headers: { accept: 'text/event-stream' } });
-    expect(response.status).toBe(200);
-    const reader = response.body?.getReader();
-    if (reader === undefined) throw new Error('the stream has no body');
-
-    const decoder = new TextDecoder();
-    let buffer = '';
-    const events: Array<{ id: string; type: string; data: Record<string, any> }> = [];
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary >= 0) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        boundary = buffer.indexOf('\n\n');
-        if (frame.trim() === '') continue;
-        const fields = new Map<string, string>();
-        for (const line of frame.split('\n')) {
-          const separator = line.indexOf(': ');
-          if (separator > 0) fields.set(line.slice(0, separator), line.slice(separator + 2));
-        }
-        events.push({
-          id: fields.get('id') ?? '',
-          type: fields.get('event') ?? '',
-          data: JSON.parse(fields.get('data') ?? '{}') as Record<string, any>,
-        });
-        if (['run.finished', 'run.failed', 'run.cancelled'].includes(events.at(-1)?.type ?? '')) {
-          await reader.cancel().catch(() => {});
-          break;
-        }
-      }
-      if (['run.finished', 'run.failed', 'run.cancelled'].includes(events.at(-1)?.type ?? '')) break;
-    }
+    const { status, events } = await streamEvents(runId);
+    expect(status).toBe(200);
 
     // §11.1's stream for a read-only Run: it starts, the Agent's answer arrives as
     // text (§7.5) rather than only in the final status, and the terminal event closes
@@ -599,6 +646,54 @@ describe('a read-only Run', () => {
     } finally {
       decisionsFail = false;
     }
+  });
+
+  it('fails the Run, and records status=failed, when the model spends its output budget without answering (#44)', { timeout: 60_000 }, async () => {
+    const created = await createRun({ query: 'exhaust: claim C-1005' }, 'exhausted');
+    const runId = created.body['run_id'] as string;
+
+    const status = await waitFor(runId, (current) => current.status === 'succeeded' || current.status === 'failed');
+    // Fail closed: a model that returned no answer is a failed Run. Recording the
+    // degenerate `{citations: []}` as `succeeded` would put an `output_digest` in the
+    // audit trail that points at no model's judgment — the record a Decision exists
+    // to prevent.
+    expect(status.status, JSON.stringify(status.output)).toBe('failed');
+    expect(status.output).toBeUndefined();
+    expect(status.error).toMatchObject({ code: 'internal', retryable: false, trace_id: created.body['trace_id'] });
+    // The wire facts an operator needs to tell a budget problem from a broken endpoint,
+    // in the message for a human and in `details` for a program.
+    expect(status.error?.message).toContain('finish_reason=length');
+    expect(status.error?.message).toContain('completion_tokens=2000');
+    expect(status.error?.message).toContain('reasoning_tokens=2000');
+    expect(status.error?.message).toContain('maxOutputTokens=2000');
+    expect(status.error?.details).toMatchObject({
+      reason: 'model_output_truncated',
+      finish_reason: 'length',
+      max_output_tokens: 2000,
+      output_tokens: 2000,
+      reasoning_tokens: 2000,
+    });
+    const completion = model.requests.find((request) => JSON.stringify(request.body?.['messages'] ?? '').includes('exhaust'));
+    expect(completion?.body?.['max_tokens']).toBe(2000);
+
+    // The Decision names the failure and the context it retrieved; it claims no
+    // answer, no model and no artifact, because none produced one.
+    const decision = decisionsWritten().find((entry) => entry['run_id'] === runId);
+    expect(decision, 'the Run must have written its summary Decision').toBeDefined();
+    expect(decision).toMatchObject({ decision_type: 'runtime', phase: 'run', status: 'failed', run_id: runId, capability_id: 'document-triage' });
+    expect(decision?.['rationale']).toContain('finish_reason=length');
+    expect(decision).not.toHaveProperty('model');
+    expect(decision).not.toHaveProperty('fallback_used');
+    expect(decision).not.toHaveProperty('prompt_version');
+    expect(decision?.['output_digest']).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(decision?.['evidence']).toEqual([{ type: 'retrieval', retrieval_id: RETRIEVAL_ID, snapshot_digest: SNAPSHOT_DIGEST }]);
+
+    // The stream presents the failure, never an empty answer: no `text.done` carrying
+    // `text: ""` as if the Agent had replied.
+    const { events } = await streamEvents(runId);
+    expect(events.map((event) => event.type)).toEqual(['run.started', 'run.failed']);
+    expect(events.at(-1)?.data['payload']).toMatchObject({ error: { code: 'internal', retryable: false, details: { reason: 'model_output_truncated' } } });
+    expect((events.at(-1)?.data['payload'] as Record<string, any>)['error']['message']).toContain('finish_reason=length');
   });
 
   it('passes the bundle’s own A2 and A5 contract tests against this app', { timeout: 120_000 }, async () => {
